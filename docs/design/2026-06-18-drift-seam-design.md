@@ -1,6 +1,6 @@
 # S5 — Drift Seam: Semi-Automatic Config + Behavioral Drift Detection
 
-**Date:** 2026-06-18 · **Module:** `control/` (Kotlin) · **Status:** design (approved, pre-plan)
+**Date:** 2026-06-18 · **Module:** `control/` (Kotlin) · **Status:** implemented (`control/src/main/kotlin/com/resequencetwin/control/drift/`)
 **Branch base:** `main` (post S1–S4).
 
 ## Why (motivation)

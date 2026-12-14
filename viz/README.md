@@ -63,7 +63,7 @@ RESEQUENCE_TWIN_CONTROL_URL=http://localhost:8081 python -m viz.compare --seed 4
 cd viz
 python -m pip install -e .[dev]
 ```
-주요 라이브러리: `usd-core>=24.05`, `matplotlib>=3.8`, `pillow>=10.0`, `numpy>=1.26`.
+주요 라이브러리: `usd-core>=23.11`, `matplotlib>=3.8`, `pillow>=10.0`, `numpy>=1.26`.
 
 ### 3D OpenUSD 익스포트
 ```bash

@@ -47,7 +47,7 @@
       납기편차·처리량·가동률                                   /api/predict/scramble
       정적 vs 동적 정책 비교                                          │
       (시드 고정 · fix-toggle 검증)                    [자문 에이전트 (Python FastMCP)]
-                                                       get_kpi · explain_release · predict_scramble
+                                                       get_kpi · explain_release · predict_scramble · explain_drift
                                                        search_docs (ADR-002 및 KPI 용어 로컬 RAG)
                                                        → Claude (MCP 호스트)와 실시간 인터랙션
 ```
@@ -83,7 +83,7 @@
 | **R3** | **반증 가능한 벤치마크 체계**: 색상 변경, 배치 길이, 납기 편차, 처리량, 가동률 KPI 산출, 시드 고정 재현성, **`fix-toggle` 인과성 증명**, 멀티 시드 강건성 검증 | `control/.../bench/`, `PbsBenchRegressionTest` |
 | **R4a** | **자문형 분석 엔진**: 후보군별 기여 점수를 분해 설명하는 `explainRelease()` + 투명한 휴리스틱 기반 서열 꼬임 위험도 예측기 `ScramblePredictor` | `control/.../pbs/`, [ADR-003](docs/adr/ADR-003-scramble-forecast.md) |
 | **R4b** | **결정적 자문 REST API**: 정직성 엔벨로프를 탑재한 읽기 전용 엔드포인트 (`/api/kpi`, `/api/explain/release`, `/api/predict/scramble`) | `control/.../api/` |
-| **R4c** | **Python MCP 자문 에이전트**: FastMCP 기반 3개 도구 + ADR-002 및 KPI 용어 사전을 대상으로 한 로컬 BM25 RAG(`search_docs`) | `agent/` |
+| **R4c** | **Python MCP 자문 에이전트**: FastMCP 기반 5개 도구(`search_docs` 포함) + ADR-002 및 KPI 용어 사전을 대상으로 한 로컬 BM25 RAG(`search_docs`) | `agent/` |
 | **R5** | **사양 및 연구 문서화**: ADR-003, 포드 자를루이 논문 실증 템플릿([`research/`](research/README.md)), 메인 기술 백서 | `docs/adr/`, `research/` |
 | **Kotlin** | **100% 관용적 코틀린 변환**: Lombok 완전 제거, 불변 데이터 클래스 도입, 데드코드 완전 격리 | `control/` |
 | **Viz** | **하이브리드 시각화 파이프라인**: 스텝별 궤적 JSON → OpenUSD 익스포터(`.usda` 3D 트윈) + CPU 2D 스키매틱 렌더러 | `control/.../api/`, `viz/` |
@@ -119,7 +119,7 @@
 | **반증 가능한 벤치마크 및 인과성 증명** | 멀티 시드 HARD 불변식 및 `fix-toggle` 인과 증명이 구현된 `PbsBenchRegressionTest`, 휴리스틱의 이론적 최적 근접성을 증명한 **오프라인 CP-SAT 최적성 갭 오라클** ([`solver/`](solver/)) |
 | **디지털 트윈 실시간 스트리밍 파이프라인** | SimPy 시뮬레이터 → Apache Kafka 이벤트 스트리밍 → Eclipse Ditto 멱등적 투영 프로젝터 (`ingest/DittoProjector`) |
 | **종합 관측 가능성 (Full Observability)** | Spring Boot Actuator `/actuator/prometheus` 엔드포인트 + Prometheus 메트릭 수집 + Grafana 대시보드 |
-| **자문형 AI 에이전트 인터페이스 (MCP & RAG)** | FastMCP 서버: `explain_release`, `predict_scramble`, `get_kpi` 도구 및 ADR-002/KPI 용어집 대상 로컬 BM25 검색 엔진 `search_docs` ([`agent/`](agent/)) |
+| **자문형 AI 에이전트 인터페이스 (MCP & RAG)** | FastMCP 서버: `explain_release`, `predict_scramble`, `get_kpi`, `explain_drift` 도구 및 ADR-002/KPI 용어집 대상 로컬 BM25 검색 엔진 `search_docs` ([`agent/`](agent/)) |
 | **설명 가능한 MLOps 지향 예측 아키텍처** | 도메인 특징 기반 투명한 가중 휴리스틱 엔진 `ScramblePredictor` 및 머신러닝 학습 모델로의 점진적 전환 경로 설계 ([ADR-003](docs/adr/ADR-003-scramble-forecast.md)) |
 | **하이브리드 3D/2D 트윈 시각화 (OpenUSD)** | `GET /api/trajectory` 실시간 궤적 데이터 기반 OpenUSD(`.usda`) 씬 생성기 + 무헤드 CPU 2D 스키매틱 GIF 렌더러 ([`viz/`](viz/README.md)) |
 | **다중 언어 폴리글랏 아키텍처** | 고성능 동시성 제어 및 백엔드(Kotlin/Spring Boot) + 시뮬레이션, 수리 최적화 및 에이전트(Python) |
