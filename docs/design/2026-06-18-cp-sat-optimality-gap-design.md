@@ -1,6 +1,6 @@
 # CP-SAT Optimality-Gap Oracle — Design
 
-**Date:** 2026-06-18 · **Status:** design (approved, pre-plan)
+**Date:** 2026-06-18 · **Status:** implemented (the oracle lives at `solver/solver/optimality_gap.py`; this design calls it `solver/optimality_gap.py`)
 **Modules:** new top-level `solver/` (Python, OR-Tools) + `control/` Kotlin exporter (bench) + docs (ADR-002 update, research note).
 **Branch base:** `main` (post S5 drift-seam).
 
