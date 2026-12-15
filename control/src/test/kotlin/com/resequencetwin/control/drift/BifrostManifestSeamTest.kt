@@ -34,7 +34,7 @@ class BifrostManifestSeamTest {
     private val setpoints = listOf(RecipeSetpoint("recipe.rpmSetpoint", "ns=2;s=Recipe/Rpm", 1500.0, 1.0))
 
     @Test fun `bifrost-published manifest verifies through the twin`() {
-        val reader = RecipeSetpointReader { 1200.0 }
+        val reader = goodReader { 1200.0 }
         val f = RealSetpointDriftDetector(setpoints, reader, yamlBytes, manifest).detect().single()
 
         assertTrue(f.provenanceVerified)
@@ -46,7 +46,7 @@ class BifrostManifestSeamTest {
 
     @Test fun `tampered canonical yields UNVERIFIED (no laundered reference)`() {
         val tampered = yamlBytes + 'X'.code.toByte()
-        val reader = RecipeSetpointReader { 1200.0 }
+        val reader = goodReader { 1200.0 }
         val f = RealSetpointDriftDetector(setpoints, reader, tampered, manifest).detect().single()
 
         assertEquals(false, f.provenanceVerified)

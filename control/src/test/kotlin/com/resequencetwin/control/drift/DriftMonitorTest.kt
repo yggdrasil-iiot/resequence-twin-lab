@@ -115,7 +115,7 @@ class DriftMonitorTest {
         val det = RealSetpointDriftDetector(
             listOf(RecipeSetpoint("recipe.rpmSetpoint", "ns=2;s=Recipe/Rpm", 1500.0, 1.0),
                    RecipeSetpoint("recipe.tempSetpoint", "ns=2;s=Recipe/Temp", 200.0, 1.0)),
-            RecipeSetpointReader { id -> if (id.endsWith("Rpm")) 1500.0 else null })
+            goodReader { id -> if (id.endsWith("Rpm")) 1500.0 else null })
         val m = DriftMonitor(LivePbsProcessor(lanes), SimulatedConfigSource(baselineConfig()),
             SimulatedTelemetrySource(ObservedKpi(0, 0, 0)), det,
             enabled = true, ewmaAlpha = 0.5, residualThreshold = 1.0)
