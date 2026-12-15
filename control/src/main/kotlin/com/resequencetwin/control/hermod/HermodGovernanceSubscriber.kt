@@ -83,7 +83,7 @@ class HermodGovernanceSubscriber(
         (p.metrics?.firstOrNull { it.name == "bdSeq" }?.value as? Number)?.toLong()
 
     /** Applies the NDATA held before this birth. Their sequence numbers belong to an earlier session,
-     *  so they are not checked; the store's event-time rule orders them against newer events. */
+     *  so they are not checked; the store's transition rule orders them against newer events. */
     private fun applyHeld() {
         while (held.isNotEmpty()) {
             val bytes = held.removeFirst()
@@ -125,9 +125,16 @@ class HermodGovernanceSubscriber(
             "RECONCILING" -> ReconciliationState.RECONCILING
             else -> return
         }
+        // R01 metrics (D7); absent on a hermod that does not send them yet, and then the run id and time decide.
+        val executionInstanceId = byName["Governance/ExecutionInstanceId"]?.value as? String
+        val runGeneration = (byName["Governance/RunGeneration"]?.value as? Number)?.toLong()
+        val eventId = byName["Governance/EventId"]?.value as? String
         val keys = p.metrics.filter { it.name.startsWith("Setpoint/") }.map { it.name.removePrefix("Setpoint/") }
-        log.info("hermod NDATA applied: type={} state={} runId={} setpoints={}", type, state, runId, keys)
-        keys.forEach { onReconciliation(it, ReconciliationAnnotation(state, runId, at)) }
+        log.info("hermod NDATA received: type={} state={} runId={} generation={} setpoints={}",
+            type, state, runId, runGeneration, keys)
+        keys.forEach {
+            onReconciliation(it, ReconciliationAnnotation(state, runId, at, executionInstanceId, runGeneration, eventId))
+        }
     }
 
     companion object {
