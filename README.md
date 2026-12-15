@@ -19,7 +19,7 @@
 - **도장 공정의 요구 (상류)**: 도료 교체 비용과 세척 손실을 최소화하기 위해 **동일 색상 차체를 최대한 길게 묶어(Batching)** 연속 불출하기를 선호합니다.
 - **조립 공정의 요구 (하류)**: 의장 라인의 작업 부하 균등화와 부품 직서열 공급(JIS, Just-in-Sequence)을 만족하기 위해 **트림 사양 및 고부하 옵션이 골고루 분산된 엄격한 서열**로 차체를 공급받아야 합니다.
 
-이 두 공정의 목표는 본질적으로 상호 충돌(Conflict)합니다. PBS는 도장 라인에서 쏟아지는 색상별 배치 차체를 흡수하여, 조립 라인이 요구하는 이상적 서열로 **서열을 재배열(Resequencing)**하는 디커플링 버퍼 역할을 수행합니다.
+이 두 공정의 목표는 본질적으로 상호 충돌(Conflict)합니다. PBS는 도장 라인에서 쏟아지는 색상별 배치 차체를 흡수하여, 조립 라인이 요구하는 이상적 서열로 **서열을 재배열(Resequencing)**하는 디커플링 버퍼 역할을 합니다.
 
 본 랩의 시나리오와 제어 알고리즘은 실제 독일 완성차 공장에 적용되어 검증된 학술 연구 논문인 **포드 자를루이(Ford Saarlouis) 공장 차체 재시퀀싱 알고리즘(arXiv:2507.17422)**을 기반으로 정밀하게 모델링되었습니다 ([`research/README.md`](research/README.md) 참조).
 
@@ -60,7 +60,7 @@
 > 아래 애니메이션은 GPU나 고사양 뷰어 없이도 재시퀀싱 동역학을 직관적으로 검증할 수 있도록 `viz/` 모듈의 matplotlib 무헤드 렌더러가 `GET /api/trajectory` 실시간 궤적 데이터를 기반으로 생성한 **2D 스키매틱 그래픽**입니다. 실제 3D 디지털 트윈 씬은 OpenUSD(`.usda`)로 함께 익스포트되어 usdview, Blender, NVIDIA Omniverse에서 실시간 렌더링이 가능합니다.
 
 ### ① 정적 vs 동적 재시퀀싱 비교 데모 (시드 42, 차체 40대)
-동적 다목적 정책(하단)은 정적 기준선(상단) 대비 동일 색상 레인 배치를 길게 유지하여 색상 변경 횟수를 획기적으로 줄이는 동시에, 기아 방지 오버라이드를 통해 조립 라인의 JIS 납기 순서를 엄격히 준수합니다:
+동적 다목적 정책(하단)은 정적 기준선(상단) 대비 동일 색상 레인 배치를 길게 유지하여 색상 변경 횟수를 획기적으로 줄이는 동시에, 기아 방지 오버라이드로 조립 라인의 JIS 납기 순서를 엄격히 준수합니다:
 
 ![PBS 정적 vs 동적 재시퀀싱 비교 애니메이션](docs/assets/pbs_compare_demo.gif)
 
@@ -99,7 +99,7 @@
 - **인과성 증명 (Fix-Toggle Proof)**: 하네스 자체에는 무작위성이나 지연이 없으며, 최적화를 끈 동적 정책이 정적 정책과 같은 KPI를 냄을 fix-toggle 테스트로 확인해 개선 효과가 최적화 로직에서 나옴을 입증.
 
 #### ② 오프라인 CP-SAT 최적성 갭 오라클 검증 ($N=12$, 3개 레인 × 레인당 용량 1, 시드 `{1, 7, 42, 99, 2024}$)
-- 동적 다목적 휴리스틱 정책은 구글 OR-Tools CP-SAT 솔버를 통해 수학적으로 증명된 K-FIFO 납기 제약 최적해와 비교했을 때 **최대 2회 이내의 색상 변경 횟수 오차**만을 기록하였습니다.
+- 동적 다목적 휴리스틱 정책은 구글 OR-Tools CP-SAT 솔버로 수학적으로 증명된 K-FIFO 납기 제약 최적해와 비교했을 때 **최대 2회 이내의 색상 변경 횟수 오차**만을 기록하였습니다.
 - 특히 **5개 시드 중 3개 시드에서 최적성 갭 0 (완전 파레토 최적, Gap = 0)**을 달성하여, 단순히 정적 기준선을 앞서는 수준을 넘어 자체 납기 준수 수준에서 이론적 최적의 파레토 프런티어에 도달함을 실증하였습니다.
 - 본 오라클은 용량 준수 완화 모델(Capacity-Respecting Relaxation)을 채택하여 휴리스틱의 성능을 보수적으로 상한 검증하며, **오프라인 측정 전용 도구로서 실제 런타임 제어 루프는 초경량 다목적 휴리스틱이 담당**합니다 ([`solver/`](solver/), [`research/optimality-gap.md`](research/optimality-gap.md), [ADR-002](docs/adr/ADR-002-sequencing-solver.md) 참조).
 
@@ -117,7 +117,7 @@
 |---|---|
 | **다목적 서열화 및 재시퀀싱 최적화** | 가중치 기반 색상/납기/옵션 평탄화 및 기아 방지 오버라이드가 결합된 `DynamicSequencingPolicy`, [ADR-002](docs/adr/ADR-002-sequencing-solver.md) |
 | **반증 가능한 벤치마크 및 인과성 증명** | 멀티 시드 HARD 불변식 및 `fix-toggle` 인과 증명이 구현된 `PbsBenchRegressionTest`, 휴리스틱의 이론적 최적 근접성을 증명한 **오프라인 CP-SAT 최적성 갭 오라클** ([`solver/`](solver/)) |
-| **디지털 트윈 실시간 스트리밍 파이프라인** | 시드 기반 Python 생성기 → Apache Kafka 이벤트 스트리밍 → Eclipse Ditto 멱등적 투영 프로젝터 (`ingest/DittoProjector`) |
+| **디지털 트윈 실시간 스트리밍 파이프라인** | 시드 기반 Python 생성기 → Apache Kafka 이벤트 스트리밍 → Eclipse Ditto 멱등적 생성 프로젝터 (`ingest/DittoProjector`) |
 | **종합 관측 가능성 (Full Observability)** | Spring Boot Actuator `/actuator/prometheus` 엔드포인트 + Prometheus 메트릭 수집 + Grafana 대시보드 |
 | **자문형 AI 에이전트 인터페이스 (MCP & RAG)** | FastMCP 서버: `explain_release`, `predict_scramble`, `get_kpi`, `explain_drift` 도구 및 ADR-002/KPI 용어집 대상 로컬 BM25 검색 엔진 `search_docs` ([`agent/`](agent/)) |
 | **설명 가능한 MLOps 지향 예측 아키텍처** | 도메인 특징 기반 투명한 가중 휴리스틱 엔진 `ScramblePredictor` 및 머신러닝 학습 모델로의 점진적 전환 경로 설계 ([ADR-003](docs/adr/ADR-003-scramble-forecast.md)) |
@@ -133,8 +133,8 @@
 | 아키텍처 레이어 | 적용 기술 및 도구 | 구현 책임 및 비고 |
 |---|---|---|
 | **도메인 시뮬레이션** | 시드 기반 **Python** 생성기 (`random.Random`) + Kotlin 시드 기반 `PbsLoadGenerator` | 합성 차체 스트림 생성 — 물리적 장비 및 공장 데이터 일체 배제 |
-| **디지털 트윈 상태 관리** | **Eclipse Ditto** | 오픈소스 프레임워크 활용; 정규화된 이벤트 매핑 및 멱등적 상태 투영 로직 직접 구현 |
-| **이벤트 스트리밍 브로커** | **Apache Kafka** (KRaft 모드, 단일 노드) | 호스트 리스너 `localhost:19092`를 통한 비동기 이벤트 분배 |
+| **디지털 트윈 상태 관리** | **Eclipse Ditto** | 오픈소스 프레임워크 활용; 정규화된 이벤트 매핑 및 멱등적 상태 생성 로직 직접 구현 |
+| **이벤트 스트리밍 브로커** | **Apache Kafka** (KRaft 모드, 단일 노드) | 호스트 리스너 `localhost:19092`로 비동기 이벤트 분배 |
 | **서열화 최적화 솔버** | **동적 다목적 휴리스틱** (운영 정책) + **Google OR-Tools CP-SAT** (오프라인 오라클) | 운영 제어는 초경량 휴리스틱으로 직접 구현; CP-SAT은 최적성 갭 측정을 위한 오프라인 오라클([`solver/`](solver/))로 구현 |
 | **서열 꼬임 예측 엔진** | **도메인 특화 투명 가중 휴리스틱** | 특징 추출 및 설명 가능한 점수 산출 로직 직접 구현; 향후 학습 모델 교체 경로 명세 ([ADR-003](docs/adr/ADR-003-scramble-forecast.md)) |
 | **모니터링 및 관측 가능성** | **Prometheus + Grafana** | 오픈소스 인프라 스택; PBS 전용 지표 계측 및 실시간 대시보드 패널 직접 설계 |
@@ -208,7 +208,7 @@ curl "http://localhost:8081/api/predict/scramble?seed=42&afterReleases=15"
    ```bash
    mvn -f control/pom.xml spring-boot:run
    ```
-   제어 서비스는 `localhost:8081`에서 기동되며, `/actuator/prometheus` 엔드포인트를 노출합니다. 도커 내부의 Prometheus는 `host.docker.internal:8081`을 통해 지표를 수집합니다. 브라우저에서 `http://localhost:9090/targets`에 접속하여 `resequence-twin-control` 타깃이 `UP` 상태인지 확인합니다.
+   제어 서비스는 `localhost:8081`에서 기동되며, `/actuator/prometheus` 엔드포인트를 노출합니다. 도커 내부의 Prometheus는 `host.docker.internal:8081`에서 지표를 수집합니다. 브라우저에서 `http://localhost:9090/targets`에 접속하여 `resequence-twin-control` 타깃이 `UP` 상태인지 확인합니다.
 
 3. **PBS 이벤트 스트림 프로듀서 실행**:
    `sim/` 환경의 가상환경을 활성화한 후 스트림 프로듀서를 실행합니다:
@@ -249,11 +249,11 @@ curl "http://localhost:8081/api/predict/scramble?seed=42&afterReleases=15"
 ### 감지 대상 불일치 유형
 
 1. **구조적 설정 드리프트 (Configuration Drift)**:
-   시스템 기동 시 실시간 설정 소스로부터 캡처한 기준선(Baseline)과 현재 관측된 설정을 비교하여 3가지 불일치를 감지합니다:
+   시스템 기동 시 실시간 설정 소스에서 캡처한 기준선(Baseline)과 현재 관측된 설정을 비교하여 3가지 불일치를 감지합니다:
    - `CAPACITY_CHANGED`: 기준선과 관측 설정 간 레인 물리적 수용 용량의 불일치
    - `UNEXPECTED_BLOCK`: 기준선에서는 정상이던 레인이 현장에서 예기치 않게 차단됨
-   - `EXPECTED_LANE_MISSING`: 기준선에 존재하던 레인이 관측 설정에서 누락됨  
-   각 감지 결과는 머신 태그와 자연어 설명이 포함된 `ReconciliationProposal`을 동반하며, 시스템에 의해 자동 적용되지 않습니다.
+   - `EXPECTED_LANE_MISSING`: 기준선에 있던 레인이 관측 설정에서 누락됨  
+   각 감지 결과는 머신 태그와 자연어 설명이 포함된 `ReconciliationProposal`을 동반하며, 시스템이 자동 적용하지 않습니다.
 
 2. **동작 잔차 드리프트 (Behavioral / Residual Drift)**:
    트윈이 예측한 누적 KPI 스냅샷(`LivePbsProcessor.snapshot()`)과 현장 텔레메트리가 보고하는 실제 KPI 간의 차이를 추적합니다. 지표별(불출수, 색상변경수, 조립배출수)로 전용 `ResidualDriftDetector`가 EWMA(지수이동평균) 잔차를 연산하며, `|ewma| > threshold` 조건을 만족할 때 경보(`breached=true`)를 발생시킵니다.
@@ -298,7 +298,7 @@ curl -s http://localhost:8081/actuator/prometheus | grep pbs_drift
        -Dpbs.drift.source=opcua \
        -Dpbs.drift.opcua.endpoint=opc.tcp://localhost:4840"
    ```
-   OPC UA 어댑터는 지연 연결(Lazy Connection)을 수행하며, 보안 정책은 PoC 목적의 `None / Anonymous`로 동작합니다. 현장 서버에 대한 쓰기 호출(`writeValue`)은 코드베이스 전반에서 원천 차단되어 있습니다.
+   OPC UA 어댑터는 지연 연결(Lazy Connection)을 하며, 보안 정책은 PoC 목적의 `None / Anonymous`로 동작합니다. 현장 서버로의 쓰기 호출(`writeValue`)은 코드베이스 전반에서 원천 차단되어 있습니다.
 
 ---
 
@@ -307,9 +307,9 @@ curl -s http://localhost:8081/actuator/prometheus | grep pbs_drift
 본 디지털 트윈 시스템은 상위의 IT/OT 트랜잭션 거버넌스 엔진(**hermod**)과 결합하여 **지속적 거버넌스 루프(Closed-Loop Governance)**의 애플리케이션 계층으로 통합될 수 있습니다:
 
 1. **레시피 설정값 불일치 감지 (`drift/`)**:
-   `MiloRecipeSetpointReader`가 공유 OPC UA 서버로부터 레시피 설정값을 읽어 들이고, `RealSetpointDriftDetector`가 Git 단일 진실 공급원(`model/recipe-setpoints.yaml`)의 정식 계약과 비교합니다. 허용 오차를 초과하는 변이가 발생하면 `GET /api/drift` 리포트에 `RECONCILE_SETPOINT` 제안을 등록합니다.
+   `MiloRecipeSetpointReader`가 공유 OPC UA 서버에서 레시피 설정값을 읽어 들이고, `RealSetpointDriftDetector`가 Git 단일 진실 공급원(`model/recipe-setpoints.yaml`)의 정식 계약과 비교합니다. 허용 오차를 초과하는 변이가 발생하면 `GET /api/drift` 리포트에 `RECONCILE_SETPOINT` 제안을 등록합니다.
 2. **거버넌스 이벤트 수신자 (`hermod/HermodGovernanceSubscriber`)**:
-   트윈 시스템은 **Sparkplug B 구독자**(`STATE` 메시지를 발행하지 않아 정식 호스트 애플리케이션은 아니며, `NBIRTH` 이전 `NDATA`는 무시)로 동작하여 상위 거버넌스 엔진이 발행하는 수명주기 이벤트를 구독합니다. `ReconciliationState`(`RECONCILING`, `CLEARED`, `RECONCILING_FAILED`)를 추적하여 단순한 차이 감지에 그치지 않고, "어느 거버넌스 실행(`runId`)을 통해 불일치가 해결되었는지"를 트윈 화면에 표시합니다.
+   트윈 시스템은 **Sparkplug B 구독자**(`STATE` 메시지를 발행하지 않아 정식 호스트 애플리케이션은 아니며, `NBIRTH` 이전 `NDATA`는 무시)로 동작하여 상위 거버넌스 엔진이 발행하는 수명주기 이벤트를 구독합니다. `ReconciliationState`(`RECONCILING`, `CLEARED`, `RECONCILING_FAILED`)를 추적하여 단순한 차이 감지에 그치지 않고, "어느 거버넌스 실행(`runId`)으로 불일치가 해결되었는지"를 트윈 화면에 표시합니다.
 
 > **순환 메커니즘**: 트윈이 기준선 대비 변이를 **감지(Detect)**하고 재조정을 **제안(Propose)**하면 → 인가된 상위 엔진이 사람의 승인 하에 안전하게 **조치(Act)**하고 → 트윈이 완료 이벤트를 **관측(Observe)**하여 루프를 닫습니다.
 
@@ -319,19 +319,19 @@ curl -s http://localhost:8081/actuator/prometheus | grep pbs_drift
 
 - **합성 데이터 한정 (Purely Synthetic)**: 모든 데이터는 Python·Kotlin 시드 기반 생성기로 절차적 생성된 가상 데이터이며, 실제 공장 설비나 물리적 센서 데이터가 아닙니다.
 - **상대적 델타 원칙 (Relative Deltas Only)**: 벤치마크 KPI는 동일한 시드 스트림 상에서 정적 기준선 대비 동적 휴리스틱의 상대적 개선율(%)로만 표현되며, 절대적인 공장 성능을 주장하지 않습니다.
-- **학술 문헌 데이터의 성격 규정**: 포드 자를루이 공장 논문(arXiv:2507.17422)의 수치(+30% 배치, −23% 색상 변경, −10% 납기 분산)는 **실제 산업 현장의 문제 정당성을 입증하기 위한 외부 학술 참고치**일 뿐이며, 본 PoC가 해당 공장을 직접 복제하거나 측정한 결과가 아닙니다.
+- **학술 문헌 데이터의 성격 규정**: 포드 자를루이 공장 논문(arXiv:2507.17422)의 수치(+30% 배치, −23% 색상 변경, −10% 납기 분산)는 **실제 산업 현장의 문제 정당성을 입증하기 위한 외부 학술 참고치**일 뿐이며, 본 PoC가 그 공장을 직접 복제하거나 측정한 결과가 아닙니다.
 - **불변식과 관측치의 정직한 분류**: 색상 변경 감축과 배치 길이 증가는 7개 시드 전수에서 만족되는 HARD 불변식이지만, 납기 편차 개선은 색상 가중치와의 상충 관계로 인해 대다수 시드에서만 개선되는 관측 특성(Observation)으로 명확히 구분하여 보고합니다.
 - **오픈소스 프레임워크 경계**: Eclipse Ditto, Apache Kafka, Prometheus, Grafana는 범용 인프라 오픈소스이며, 본 랩의 독창적 엔지니어링 기여는 서열화 최적화 알고리즘, 인과성 벤치마크 하네스, 자문형 분석 파이프라인 및 시스템 통합 계층에 있습니다.
 - **솔버와 예측기의 본질 명시**: 런타임 서열화 엔진은 탐욕적 다목적 휴리스틱이며, 서열 꼬임 예측기는 가중 평균 기반의 해석 가능한 경험식입니다. 기계학습 모델이 학습되었다거나 절대적 최적해를 보장한다는 주장을 배제합니다.
 - **3D 시각화 기술 도입 경계**: NVIDIA Omniverse는 사전 기술 검토 단계에서 평가되었으나 본 랩의 정규 빌드에 채택되지 않았습니다. 실제 3D 자산 파이프라인은 오픈 표준 OpenUSD(`.usda`) 익스포터와 경량 CPU 2D 스키매틱 렌더러로 구성되어 있습니다.
-- **비침습적 자문 원칙**: 드리프트 감지기와 에이전트는 철저히 읽기 전용(GET)으로 동작하며, 현장 PLC나 상위 제어 시스템으로의 자동 쓰기 동기화(Write-Back)를 수행하지 않습니다.
+- **비침습적 자문 원칙**: 드리프트 감지기와 에이전트는 철저히 읽기 전용(GET)으로 동작하며, 현장 PLC나 상위 제어 시스템으로의 자동 쓰기 동기화(Write-Back)를 하지 않습니다.
 
 ---
 
 ## 13. 공학적 한계점 및 향후 연구 과제 (Limitations & Future Work)
 
 - **규모 및 현장성 한계**:
-  - 본 벤치마크는 3개 레인 × 용량 10, 총 100대 차체 규모에서 수행되었으며, CP-SAT 오라클은 $N=12$, 용량 1의 초소형 인스턴스를 다룹니다. 수십 개 레인과 수천 대 차체가 이동하는 실제 완성차 공장 규모에서의 연산 지연시간 및 처리량 프로파일링이 향후 과제로 남아 있습니다.
+  - 본 벤치마크는 3개 레인 × 용량 10, 총 100대 차체 규모에서 실행되었으며, CP-SAT 오라클은 $N=12$, 용량 1의 초소형 인스턴스를 다룹니다. 수십 개 레인과 수천 대 차체가 이동하는 실제 완성차 공장 규모에서의 연산 지연시간 및 처리량 프로파일링이 향후 과제로 남아 있습니다.
 - **알고리즘적 한계**:
   - 런타임 제어 정책은 단일 패스 휴리스틱이므로 엄격한 수학적 파레토 최적을 항상 보장하지 못합니다.
   - 서열 꼬임 예측기는 3레인 버퍼 스케일에 휴리스틱하게 조정된 가중치(0.45 / 0.35 / 0.20)를 사용하므로, 실제 공장 이력 데이터를 기반으로 한 머신러닝 분류기로의 전환이 요구됩니다 ([ADR-003](docs/adr/ADR-003-scramble-forecast.md) 참조).
