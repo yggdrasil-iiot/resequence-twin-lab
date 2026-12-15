@@ -6,7 +6,7 @@
 ![Status: synthetic-sim PoC](https://img.shields.io/badge/status-synthetic--simulation_PoC-orange)
 
 > **공학적 정직성 선언 (Honesty Contract)**  
-> 본 프로젝트는 **합성 시뮬레이션 기반의 개념 실증(PoC)**입니다. 실제 공장 설비나 상용 데이터는 포함되어 있지 않으며, 핵심 성능 지표(KPI)는 정적 기준선 대비 **상대적 델타(Relative Delta)**로만 투명하게 제시됩니다. 브로커, 스트리밍, 관측성 등 커머디티 인프라는 검증된 오픈소스(SimPy, Eclipse Ditto, Kafka, Prometheus, Grafana)를 활용하며, **본 프로젝트의 독창적 기여는 PBS 다목적 재시퀀싱 제어 정책, 반증 가능한 인과성 증명 벤치마크, 오프라인 CP-SAT 최적성 오라클, 그리고 설명 가능한 자문형 MCP 에이전트의 통합**에 집중되어 있습니다.
+> 본 프로젝트는 **합성 시뮬레이션 기반의 개념 실증(PoC)**입니다. 실제 공장 설비나 상용 데이터는 포함되어 있지 않으며, 핵심 성능 지표(KPI)는 정적 기준선 대비 **상대적 델타(Relative Delta)**로만 투명하게 제시됩니다. 브로커, 스트리밍, 관측성 등 커머디티 인프라는 검증된 오픈소스(Eclipse Ditto, Kafka, Prometheus, Grafana)를 활용하며, **본 프로젝트의 독창적 기여는 PBS 다목적 재시퀀싱 제어 정책, 반증 가능한 인과성 증명 벤치마크, 오프라인 CP-SAT 최적성 오라클, 그리고 설명 가능한 자문형 MCP 에이전트의 통합**에 집중되어 있습니다.
 
 본 저장소는 자동차 제조 공정의 **도장 완충 버퍼(Painted-Body-Store, PBS) 재시퀀싱(Resequencing)** 문제를 해결하는 디지털 트윈 엔지니어링 랩입니다. 실시간 PBS 버퍼 상태를 가상 복원하고, 정적 기준선 대비 **다목적 동적 시퀀싱 알고리즘**의 성능을 엄격히 벤치마킹하며, 불출 결정 사유를 설명하고 서열 꼬임 위험을 조기에 예측하는 **읽기 전용 자문형 MCP 에이전트**(Claude 호스트 + 로컬 BM25 RAG)를 제공합니다. 제어 로직과 벤치마크 엔진은 **Kotlin/Spring Boot**, 시뮬레이션과 솔버 및 에이전트는 **Python**으로 구현된 폴리글랏(Polyglot) 아키텍처입니다.
 
@@ -31,7 +31,7 @@
 ## 2. 전체 시스템 아키텍처 및 데이터 파이프라인
 
 ```
-[SimPy 도장 스트림 생성기] → 색상 배치 차체 스트림 (시드 고정) → [Kafka] → [PBS 트윈 상태 머신]
+[시드 기반 Python 도장 스트림 생성기] → 색상 배치 차체 스트림 (시드 고정) → [Kafka] → [PBS 트윈 상태 머신]
  (색상 / 모델 / 옵션 / 납기서열)                                              │
                                                                              ▼
         ┌───────────── [제어 서비스 (Kotlin/Spring Boot) — 핵심 구현] ─────────────┐
@@ -93,10 +93,10 @@
 ### 5. 실측 벤치마크 및 최적성 갭 검증 결과
 
 #### ① 합성 벤치마크 실측 지표 (3개 레인 × 레인당 용량 10, 총 100대 차체, 정적 정책 대비 상대 델타)
-- **도장 색상 변경 횟수 (Colour Changes)**: **−49% 감축** — **HARD 불변식** (7개 무작위 시드 `{1, 7, 42, 99, 100, 1234, 2024}` 전수 개선 확인).
-- **평균 동일 색상 배치 길이 (Avg Batch Length)**: **+89% 증가** — **HARD 불변식** (7개 시드 전수 개선 확인).
-- **조립 납기 편차 (Due-Date Deviation)**: **약 −10% 개선** — **문서화된 관측 특성 (Documented Observation)** (대다수 시드에서 개선되나, 색상 가중치 `W_COLOR=4.0`가 납기 가중치 `W_DUE=3.0`보다 높게 설정되어 일부 시드에서 JIS 순서보다 색상 배치가 우선할 수 있음; [ADR-002](docs/adr/ADR-002-sequencing-solver.md) OBS-3 참조).
-- **인과성 증명 (Fix-Toggle Proof)**: 무작위 지연 하네스 효과를 배제하고 최적화 로직의 직접적인 개선 효과임을 반증 가능하게 입증.
+- **도장 색상 변경 횟수 (Colour Changes)**: **−49% 감축** — **HARD 불변식** (7개 무작위 시드 `{1, 7, 42, 99, 100, 1234, 2024}` 모두에서 정적 정책보다 악화되지 않음 확인, `dynamic <= static`).
+- **평균 동일 색상 배치 길이 (Avg Batch Length)**: **+89% 증가** — **HARD 불변식** (7개 시드 모두에서 정적 정책보다 악화되지 않음 확인, `dynamic.avgBatchLength >= static`).
+- **조립 납기 편차 (Due-Date Deviation)**: **7개 시드 중 최소 5개에서 납기 편차 개선 (OBS-3)** — **문서화된 관측 특성 (Documented Observation)** (대다수 시드에서 개선되나, 색상 가중치 `W_COLOR=4.0`가 납기 가중치 `W_DUE=3.0`보다 높게 설정되어 일부 시드에서 JIS 순서보다 색상 배치가 우선할 수 있음; [ADR-002](docs/adr/ADR-002-sequencing-solver.md) OBS-3 참조).
+- **인과성 증명 (Fix-Toggle Proof)**: 하네스 자체에는 무작위성이나 지연이 없으며, 최적화를 끈 동적 정책이 정적 정책과 같은 KPI를 냄을 fix-toggle 테스트로 확인해 개선 효과가 최적화 로직에서 나옴을 입증.
 
 #### ② 오프라인 CP-SAT 최적성 갭 오라클 검증 ($N=12$, 3개 레인 × 레인당 용량 1, 시드 `{1, 7, 42, 99, 2024}$)
 - 동적 다목적 휴리스틱 정책은 구글 OR-Tools CP-SAT 솔버를 통해 수학적으로 증명된 K-FIFO 납기 제약 최적해와 비교했을 때 **최대 2회 이내의 색상 변경 횟수 오차**만을 기록하였습니다.
@@ -117,7 +117,7 @@
 |---|---|
 | **다목적 서열화 및 재시퀀싱 최적화** | 가중치 기반 색상/납기/옵션 평탄화 및 기아 방지 오버라이드가 결합된 `DynamicSequencingPolicy`, [ADR-002](docs/adr/ADR-002-sequencing-solver.md) |
 | **반증 가능한 벤치마크 및 인과성 증명** | 멀티 시드 HARD 불변식 및 `fix-toggle` 인과 증명이 구현된 `PbsBenchRegressionTest`, 휴리스틱의 이론적 최적 근접성을 증명한 **오프라인 CP-SAT 최적성 갭 오라클** ([`solver/`](solver/)) |
-| **디지털 트윈 실시간 스트리밍 파이프라인** | SimPy 시뮬레이터 → Apache Kafka 이벤트 스트리밍 → Eclipse Ditto 멱등적 투영 프로젝터 (`ingest/DittoProjector`) |
+| **디지털 트윈 실시간 스트리밍 파이프라인** | 시드 기반 Python 생성기 → Apache Kafka 이벤트 스트리밍 → Eclipse Ditto 멱등적 투영 프로젝터 (`ingest/DittoProjector`) |
 | **종합 관측 가능성 (Full Observability)** | Spring Boot Actuator `/actuator/prometheus` 엔드포인트 + Prometheus 메트릭 수집 + Grafana 대시보드 |
 | **자문형 AI 에이전트 인터페이스 (MCP & RAG)** | FastMCP 서버: `explain_release`, `predict_scramble`, `get_kpi`, `explain_drift` 도구 및 ADR-002/KPI 용어집 대상 로컬 BM25 검색 엔진 `search_docs` ([`agent/`](agent/)) |
 | **설명 가능한 MLOps 지향 예측 아키텍처** | 도메인 특징 기반 투명한 가중 휴리스틱 엔진 `ScramblePredictor` 및 머신러닝 학습 모델로의 점진적 전환 경로 설계 ([ADR-003](docs/adr/ADR-003-scramble-forecast.md)) |
@@ -132,7 +132,7 @@
 
 | 아키텍처 레이어 | 적용 기술 및 도구 | 구현 책임 및 비고 |
 |---|---|---|
-| **도메인 시뮬레이션** | **SimPy** (Python) + Kotlin 시드 기반 `PbsLoadGenerator` | 합성 차체 스트림 생성 — 물리적 장비 및 공장 데이터 일체 배제 |
+| **도메인 시뮬레이션** | 시드 기반 **Python** 생성기 (`random.Random`) + Kotlin 시드 기반 `PbsLoadGenerator` | 합성 차체 스트림 생성 — 물리적 장비 및 공장 데이터 일체 배제 |
 | **디지털 트윈 상태 관리** | **Eclipse Ditto** | 오픈소스 프레임워크 활용; 정규화된 이벤트 매핑 및 멱등적 상태 투영 로직 직접 구현 |
 | **이벤트 스트리밍 브로커** | **Apache Kafka** (KRaft 모드, 단일 노드) | 호스트 리스너 `localhost:19092`를 통한 비동기 이벤트 분배 |
 | **서열화 최적화 솔버** | **동적 다목적 휴리스틱** (운영 정책) + **Google OR-Tools CP-SAT** (오프라인 오라클) | 운영 제어는 초경량 휴리스틱으로 직접 구현; CP-SAT은 최적성 갭 측정을 위한 오프라인 오라클([`solver/`](solver/))로 구현 |
@@ -217,7 +217,7 @@ curl "http://localhost:8081/api/predict/scramble?seed=42&afterReleases=15"
    ```
 
    **회복 탄력성(Resilience) 검증을 위한 이상 상황 주입(Fault Injection) 플래그**:
-   - `--inject lane-block`: 특정 레인을 주기적으로 차단하여 우회 라우팅 동작 검증
+   - `--inject lane-block`: 2번째 차체 뒤 레인 L1을 한 번 차단(`LaneBlocked`)하고 3번째 차체 뒤 해제(`LaneUnblocked`)하여 우회 라우팅 동작 검증
    - `--inject duplicate`: 중복 이벤트 ID를 재전송하여 멱등적 필터링 검증
    - `--inject out-of-order`: 만료된 시퀀스 번호를 전송하여 순서 역전 복구 검증
    - `--inject malformed`: 유효하지 않은 스키마 이벤트를 전송하여 거부 카운터 검증
@@ -309,7 +309,7 @@ curl -s http://localhost:8081/actuator/prometheus | grep pbs_drift
 1. **레시피 설정값 불일치 감지 (`drift/`)**:
    `MiloRecipeSetpointReader`가 공유 OPC UA 서버로부터 레시피 설정값을 읽어 들이고, `RealSetpointDriftDetector`가 Git 단일 진실 공급원(`model/recipe-setpoints.yaml`)의 정식 계약과 비교합니다. 허용 오차를 초과하는 변이가 발생하면 `GET /api/drift` 리포트에 `RECONCILE_SETPOINT` 제안을 등록합니다.
 2. **거버넌스 이벤트 수신자 (`hermod/HermodGovernanceSubscriber`)**:
-   트윈 시스템은 정식 **Sparkplug B 호스트 애플리케이션**으로 동작하여 상위 거버넌스 엔진이 발행하는 수명주기 이벤트를 구독합니다. `ReconciliationState`(`RECONCILING`, `CLEARED`, `RECONCILING_FAILED`)를 추적하여 단순한 차이 감지에 그치지 않고, "어느 거버넌스 실행(`runId`)을 통해 불일치가 해결되었는지"를 트윈 화면에 표시합니다.
+   트윈 시스템은 **Sparkplug B 구독자**(`STATE` 메시지를 발행하지 않아 정식 호스트 애플리케이션은 아니며, `NBIRTH` 이전 `NDATA`는 무시)로 동작하여 상위 거버넌스 엔진이 발행하는 수명주기 이벤트를 구독합니다. `ReconciliationState`(`RECONCILING`, `CLEARED`, `RECONCILING_FAILED`)를 추적하여 단순한 차이 감지에 그치지 않고, "어느 거버넌스 실행(`runId`)을 통해 불일치가 해결되었는지"를 트윈 화면에 표시합니다.
 
 > **순환 메커니즘**: 트윈이 기준선 대비 변이를 **감지(Detect)**하고 재조정을 **제안(Propose)**하면 → 인가된 상위 엔진이 사람의 승인 하에 안전하게 **조치(Act)**하고 → 트윈이 완료 이벤트를 **관측(Observe)**하여 루프를 닫습니다.
 
@@ -317,7 +317,7 @@ curl -s http://localhost:8081/actuator/prometheus | grep pbs_drift
 
 ## 12. 엔지니어링 정직성 및 경계 원칙 (Honesty / Engineering Scope)
 
-- **합성 데이터 한정 (Purely Synthetic)**: 모든 데이터는 SimPy 및 시드 기반 생성기로 절차적 생성된 가상 데이터이며, 실제 공장 설비나 물리적 센서 데이터가 아닙니다.
+- **합성 데이터 한정 (Purely Synthetic)**: 모든 데이터는 Python·Kotlin 시드 기반 생성기로 절차적 생성된 가상 데이터이며, 실제 공장 설비나 물리적 센서 데이터가 아닙니다.
 - **상대적 델타 원칙 (Relative Deltas Only)**: 벤치마크 KPI는 동일한 시드 스트림 상에서 정적 기준선 대비 동적 휴리스틱의 상대적 개선율(%)로만 표현되며, 절대적인 공장 성능을 주장하지 않습니다.
 - **학술 문헌 데이터의 성격 규정**: 포드 자를루이 공장 논문(arXiv:2507.17422)의 수치(+30% 배치, −23% 색상 변경, −10% 납기 분산)는 **실제 산업 현장의 문제 정당성을 입증하기 위한 외부 학술 참고치**일 뿐이며, 본 PoC가 해당 공장을 직접 복제하거나 측정한 결과가 아닙니다.
 - **불변식과 관측치의 정직한 분류**: 색상 변경 감축과 배치 길이 증가는 7개 시드 전수에서 만족되는 HARD 불변식이지만, 납기 편차 개선은 색상 가중치와의 상충 관계로 인해 대다수 시드에서만 개선되는 관측 특성(Observation)으로 명확히 구분하여 보고합니다.
