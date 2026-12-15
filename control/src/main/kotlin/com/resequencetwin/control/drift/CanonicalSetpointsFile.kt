@@ -7,9 +7,12 @@ import java.io.File
 object CanonicalSetpointsFile {
     data class Loaded(val endpoint: String, val setpoints: List<RecipeSetpoint>)
 
+    fun load(path: String): Loaded = parse(File(path).readBytes())
+
+    /** Parses canonical bytes the caller already read, so the same bytes can also be hashed. */
     @Suppress("UNCHECKED_CAST")
-    fun load(path: String): Loaded {
-        val root = File(path).inputStream().use { Yaml().load<Map<String, Any?>>(it) }
+    fun parse(bytes: ByteArray): Loaded {
+        val root = Yaml().load<Map<String, Any?>>(bytes.inputStream())
         val endpoint = root["endpoint"] as String
         val raw = root["setpoints"] as Map<String, Map<String, Any?>>
         val setpoints = raw.map { (key, e) ->

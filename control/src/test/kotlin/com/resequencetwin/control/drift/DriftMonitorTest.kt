@@ -110,4 +110,29 @@ class DriftMonitorTest {
         assertThat(m.currentReport().sourceAvailable).isFalse()
         assertThat(m.currentReport().baseline).isNotNull()
     }
+    @Test
+    fun `report carries the setpoint status beside the findings`() {
+        val det = RealSetpointDriftDetector(
+            listOf(RecipeSetpoint("recipe.rpmSetpoint", "ns=2;s=Recipe/Rpm", 1500.0, 1.0),
+                   RecipeSetpoint("recipe.tempSetpoint", "ns=2;s=Recipe/Temp", 200.0, 1.0)),
+            RecipeSetpointReader { id -> if (id.endsWith("Rpm")) 1500.0 else null })
+        val m = DriftMonitor(LivePbsProcessor(lanes), SimulatedConfigSource(baselineConfig()),
+            SimulatedTelemetrySource(ObservedKpi(0, 0, 0)), det,
+            enabled = true, ewmaAlpha = 0.5, residualThreshold = 1.0)
+        m.tick()
+        val r = m.currentReport()
+        assertThat(r.setpointFindings).isEmpty()
+        assertThat(r.setpointStatus!!.complete).isFalse()
+        assertThat(r.setpointStatus!!.provenance).isEqualTo(SetpointProvenance.UNVERIFIED)
+        assertThat(r.setpointStatus!!.nodes.map { it.state })
+            .containsExactly(SetpointNodeState.IN_TOLERANCE, SetpointNodeState.UNREADABLE)
+    }
+
+    @Test
+    fun `disabled setpoint check leaves the status null`() {
+        val m = monitor(LivePbsProcessor(lanes), SimulatedConfigSource(baselineConfig()),
+            SimulatedTelemetrySource(ObservedKpi(0, 0, 0)))
+        m.tick()
+        assertThat(m.currentReport().setpointStatus).isNull()
+    }
 }

@@ -19,6 +19,8 @@ data class DriftReport(
     @field:JsonProperty("configFindings")         val configFindings: List<ConfigDriftFinding>,
     @field:JsonProperty("behavioralFindings")     val behavioralFindings: List<BehavioralDriftFinding>,
     @field:JsonProperty("setpointFindings")       val setpointFindings: List<SetpointDriftFinding>,
+    /** Provenance and per-node state of the recipe-setpoint check; null when the check is off or did not run. */
+    @field:JsonProperty("setpointStatus")         val setpointStatus: SetpointStatus?,
     @field:JsonProperty("reconciliationProposals") val reconciliationProposals: List<ReconciliationProposal>,
 ) {
     companion object {
@@ -28,7 +30,7 @@ data class DriftReport(
             return DriftReport(env.synthetic, env.disclaimer, sourceAvailable = false,
                 baseline = null, observed = null,
                 configFindings = emptyList(), behavioralFindings = emptyList(),
-                setpointFindings = emptyList(),
+                setpointFindings = emptyList(), setpointStatus = null,
                 reconciliationProposals = emptyList())
         }
 
@@ -39,10 +41,11 @@ data class DriftReport(
             configFindings: List<ConfigDriftFinding>,
             behavioralFindings: List<BehavioralDriftFinding>,
             setpointFindings: List<SetpointDriftFinding> = emptyList(),
+            setpointStatus: SetpointStatus? = null,
         ): DriftReport {
             val env = AdvisoryEnvelope.standard()
             return DriftReport(env.synthetic, env.disclaimer, sourceAvailable, baseline, observed,
-                configFindings, behavioralFindings, setpointFindings,
+                configFindings, behavioralFindings, setpointFindings, setpointStatus,
                 configFindings.map { it.proposal } + setpointFindings.map { it.proposal })
         }
     }

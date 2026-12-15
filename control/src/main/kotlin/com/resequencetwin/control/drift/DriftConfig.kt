@@ -50,10 +50,11 @@ class DriftConfig(
     fun setpointDriftDetector(): SetpointDriftDetector {
         if (!recipeEnabled) return DisabledSetpointDriftDetector
         require(recipeCanonicalPath.isNotBlank()) { "pbs.drift.recipe.enabled=true requires pbs.drift.recipe.canonical-path" }
-        val loaded = CanonicalSetpointsFile.load(recipeCanonicalPath)
-        val endpoint = recipeEndpointOverride.ifBlank { loaded.endpoint }
+        // One read: the values compared and the hash checked against the manifest come from the same bytes.
         val canonicalFile = java.io.File(recipeCanonicalPath)
-        val bytes = canonicalFile.takeIf { it.isFile }?.readBytes()
+        val bytes = canonicalFile.readBytes()
+        val loaded = CanonicalSetpointsFile.parse(bytes)
+        val endpoint = recipeEndpointOverride.ifBlank { loaded.endpoint }
         val manifest = canonicalFile.parentFile?.resolve("manifest.json")?.takeIf { it.isFile }
             ?.let { runCatching { com.fasterxml.jackson.module.kotlin.jacksonObjectMapper().readValue(it, RecipeManifest::class.java) }.getOrNull() }
         return RealSetpointDriftDetector(loaded.setpoints, MiloRecipeSetpointReader(endpoint), bytes, manifest)
