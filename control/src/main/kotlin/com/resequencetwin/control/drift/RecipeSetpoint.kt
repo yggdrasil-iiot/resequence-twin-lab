@@ -28,7 +28,8 @@ data class SetpointDriftFinding(
     val reconciliation: ReconciliationAnnotation? = null,
     val defRef: String? = null,              // provenance (from manifest) — null when UNVERIFIED
     val contentSha256: String? = null,       // the hash the TWIN computed — null when UNVERIFIED
-    val provenanceVerified: Boolean = false, // true only when twin's hash == manifest.contentSha256
+    // true only when twin's hash == manifest.contentSha256 and the publisher attestation was not refused
+    val provenanceVerified: Boolean = false,
 )
 
 /**
@@ -38,6 +39,24 @@ data class SetpointDriftFinding(
  * contentSha256 in it, so nothing was compared.
  */
 enum class SetpointProvenance { VERIFIED, MISMATCH, UNVERIFIED }
+
+/**
+ * Bifrost's publisher attestation (manifest.dsse.json) beside the canonical. SIGNED: present and verified, naming
+ * the publisher. UNSIGNED: no attestation, so only the content hash was compared. REFUSED: present but it does not
+ * verify, with the reason.
+ */
+enum class SetpointAttestationState { SIGNED, UNSIGNED, REFUSED }
+
+data class SetpointAttestation(
+    val state: SetpointAttestationState,
+    val publisher: String?,
+    val reason: String?,
+) {
+    companion object {
+        val UNSIGNED = SetpointAttestation(SetpointAttestationState.UNSIGNED, null, null)
+        fun refused(reason: String) = SetpointAttestation(SetpointAttestationState.REFUSED, null, reason)
+    }
+}
 
 /** One node on one pass: within tolerance, drifted, or not read (connection or bad status). */
 enum class SetpointNodeState { IN_TOLERANCE, DRIFTED, UNREADABLE }
@@ -58,6 +77,7 @@ data class SetpointNodeCheck(
 data class SetpointStatus(
     val provenance: SetpointProvenance,
     val nodes: List<SetpointNodeCheck>,
+    val attestation: SetpointAttestation = SetpointAttestation.UNSIGNED,
 ) {
     val complete: Boolean get() = nodes.none { it.state == SetpointNodeState.UNREADABLE }
 }

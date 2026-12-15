@@ -24,13 +24,15 @@ object DisabledSetpointDriftDetector : SetpointDriftDetector {
  *
  * [setpoints] must be parsed from [canonicalBytes] (one read of the file, see [CanonicalSetpointsFile.parse]),
  * so the hash checked against the manifest belongs to the values compared. Every node gets a state in
- * [check]: an empty finding list means "no drift" only when every node was read.
+ * [check]: an empty finding list means "no drift" only when every node was read. [attestation] is the result of
+ * [PublisherAttestation.check] over the same bytes; a REFUSED attestation keeps findings unverified.
  */
 class RealSetpointDriftDetector(
     private val setpoints: List<RecipeSetpoint>,
     private val reader: RecipeSetpointReader,
     private val canonicalBytes: ByteArray? = null,
     private val manifest: RecipeManifest? = null,
+    private val attestation: SetpointAttestation = SetpointAttestation.UNSIGNED,
 ) : SetpointDriftDetector {
     private val computed: String? = canonicalBytes?.let { Sha256.hex(it) }
     private val provenance: SetpointProvenance = when {
@@ -42,7 +44,8 @@ class RealSetpointDriftDetector(
     override fun detect(): List<SetpointDriftFinding> = check().findings
 
     override fun check(): SetpointCheck {
-        val verified = provenance == SetpointProvenance.VERIFIED
+        val verified = provenance == SetpointProvenance.VERIFIED &&
+            attestation.state != SetpointAttestationState.REFUSED
         val nodes = ArrayList<SetpointNodeCheck>(setpoints.size)
         val findings = ArrayList<SetpointDriftFinding>()
         for (sp in setpoints) {
@@ -68,6 +71,6 @@ class RealSetpointDriftDetector(
                 provenanceVerified = verified,
             )
         }
-        return SetpointCheck(SetpointStatus(provenance, nodes), findings)
+        return SetpointCheck(SetpointStatus(provenance, nodes, attestation), findings)
     }
 }

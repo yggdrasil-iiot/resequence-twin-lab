@@ -55,8 +55,12 @@ class DriftConfig(
         val bytes = canonicalFile.readBytes()
         val loaded = CanonicalSetpointsFile.parse(bytes)
         val endpoint = recipeEndpointOverride.ifBlank { loaded.endpoint }
-        val manifest = canonicalFile.parentFile?.resolve("manifest.json")?.takeIf { it.isFile }
+        // manifest.json and Bifrost's publisher attestation, each read once too.
+        val manifestBytes = canonicalFile.parentFile?.resolve("manifest.json")?.takeIf { it.isFile }?.readBytes()
+        val manifest = manifestBytes
             ?.let { runCatching { com.fasterxml.jackson.module.kotlin.jacksonObjectMapper().readValue(it, RecipeManifest::class.java) }.getOrNull() }
-        return RealSetpointDriftDetector(loaded.setpoints, MiloRecipeSetpointReader(endpoint), bytes, manifest)
+        val envelope = canonicalFile.parentFile?.resolve(PublisherAttestation.FILE)?.takeIf { it.isFile }?.readBytes()
+        val attestation = PublisherAttestation.check(canonicalFile, bytes, manifestBytes, manifest, envelope)
+        return RealSetpointDriftDetector(loaded.setpoints, MiloRecipeSetpointReader(endpoint), bytes, manifest, attestation)
     }
 }
