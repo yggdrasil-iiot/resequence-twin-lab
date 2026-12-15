@@ -70,7 +70,8 @@ class DriftMonitor(
     fun tick() {
         if (!enabled) return
         // Merge hermod governance lifecycle annotations onto the freshly-detected (immutable) findings.
-        val setpointFindings = setpointDetector.detect().map { f ->
+        val setpointCheck = setpointDetector.check()
+        val setpointFindings = (setpointCheck?.findings ?: setpointDetector.detect()).map { f ->
             reconciliationStore?.get(f.key)?.let { f.copy(reconciliation = it) } ?: f
         }
         val base = baseline ?: try {
@@ -111,7 +112,7 @@ class DriftMonitor(
 
         latestReport.set(DriftReport.of(sourceAvailable = true, baseline = base, observed = observedConfig,
             configFindings = configFindings, behavioralFindings = behavioral,
-            setpointFindings = setpointFindings))
+            setpointFindings = setpointFindings, setpointStatus = setpointCheck?.status))
     }
 
     companion object {

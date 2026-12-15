@@ -30,3 +30,40 @@ data class SetpointDriftFinding(
     val contentSha256: String? = null,       // the hash the TWIN computed — null when UNVERIFIED
     val provenanceVerified: Boolean = false, // true only when twin's hash == manifest.contentSha256
 )
+
+/**
+ * Whether the canonical setpoints the twin compares against are the published ones.
+ * VERIFIED: the SHA-256 of the bytes the twin parsed equals the sibling manifest's contentSha256.
+ * MISMATCH: both are present and differ. UNVERIFIED: no canonical bytes, no manifest, or no
+ * contentSha256 in it, so nothing was compared.
+ */
+enum class SetpointProvenance { VERIFIED, MISMATCH, UNVERIFIED }
+
+/** One node on one pass: within tolerance, drifted, or not read (connection or bad status). */
+enum class SetpointNodeState { IN_TOLERANCE, DRIFTED, UNREADABLE }
+
+data class SetpointNodeCheck(
+    val key: String,
+    val nodeId: String,
+    val state: SetpointNodeState,
+    /** The value read; null when [state] is UNREADABLE. */
+    val observed: Double?,
+)
+
+/**
+ * The state of the recipe-setpoint check, exposed beside the findings at `GET /api/drift`.
+ * [complete] is true only when every canonical node was read; an empty finding list with
+ * complete = false says nothing about the nodes that were not read.
+ */
+data class SetpointStatus(
+    val provenance: SetpointProvenance,
+    val nodes: List<SetpointNodeCheck>,
+) {
+    val complete: Boolean get() = nodes.none { it.state == SetpointNodeState.UNREADABLE }
+}
+
+/** One pass of [SetpointDriftDetector.check]: the status plus the drift findings (DRIFTED nodes only). */
+data class SetpointCheck(
+    val status: SetpointStatus,
+    val findings: List<SetpointDriftFinding>,
+)
