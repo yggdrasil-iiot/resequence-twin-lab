@@ -309,7 +309,7 @@ curl -s http://localhost:8081/actuator/prometheus | grep pbs_drift
 1. **레시피 설정값 불일치 감지 (`drift/`)**:
    `MiloRecipeSetpointReader`가 공유 OPC UA 서버에서 레시피 설정값을 읽어 들이고, `RealSetpointDriftDetector`가 Git 단일 진실 공급원(`model/recipe-setpoints.yaml`)의 정식 계약과 비교합니다. 허용 오차를 초과하는 변이가 발생하면 `GET /api/drift` 리포트에 `RECONCILE_SETPOINT` 제안을 등록합니다.
 2. **거버넌스 이벤트 수신자 (`hermod/HermodGovernanceSubscriber`)**:
-   트윈 시스템은 **Sparkplug B 구독자**(`STATE` 메시지를 발행하지 않아 정식 호스트 애플리케이션은 아니며, `NBIRTH` 이전 `NDATA`는 무시)로 동작하여 상위 거버넌스 엔진이 발행하는 수명주기 이벤트를 구독합니다. `ReconciliationState`(`RECONCILING`, `CLEARED`, `RECONCILING_FAILED`)를 추적하여 단순한 차이 감지에 그치지 않고, "어느 거버넌스 실행(`runId`)으로 불일치가 해결되었는지"를 트윈 화면에 표시합니다.
+   트윈 시스템은 **Sparkplug B 구독자**(`STATE` 메시지를 발행하지 않아 정식 호스트 애플리케이션은 아니며, hermod 거버넌스 노드로 보내는 `Node Control/Rebirth` NCMD 외에는 어떤 메시지도 발행하지 않고 현장에는 전혀 쓰지 않음)로 동작하여 상위 거버넌스 엔진이 발행하는 수명주기 이벤트를 구독합니다. `NBIRTH` 이전이나 현재 세션의 `NDEATH` 이후에 `NDATA`가 오면 보관해 두고 5초에 최대 한 번 `Node Control/Rebirth`로 hermod에 재출생(rebirth)을 요청하며, 보관한 메시지는 다음 `NBIRTH` 뒤에 반영합니다. 같은 설정값 키의 이벤트 두 개가 뒤바뀐 순서로 도착하면 이벤트 시각(`Governance/LastEventTimestamp`)이 더 늦은 쪽을 유지하고, 트윈 시작 시 브로커가 내려가 있으면 10초마다 다시 연결을 시도하며 재연결할 때마다 구독을 갱신합니다. `ReconciliationState`(`RECONCILING`, `CLEARED`, `RECONCILING_FAILED`)를 추적하여 단순한 차이 감지에 그치지 않고, "어느 거버넌스 실행(`runId`)으로 불일치가 해결되었는지"를 트윈 화면에 표시합니다.
 
 > **순환 메커니즘**: 트윈이 기준선 대비 변이를 **감지(Detect)**하고 재조정을 **제안(Propose)**하면 → 인가된 상위 엔진이 사람의 승인 하에 안전하게 **조치(Act)**하고 → 트윈이 완료 이벤트를 **관측(Observe)**하여 루프를 닫습니다.
 
