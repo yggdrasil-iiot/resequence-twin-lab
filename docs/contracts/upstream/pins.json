@@ -1,0 +1,13 @@
+{
+  "about": "Byte copies of contracts owned by other repositories. Each copy must hash to sha256, the producer's file at commit. The control tests check the copy; CI also fetches the producer's file at that commit and compares.",
+  "contracts": [
+    {
+      "name": "r01-execution-instance",
+      "producer": "yggdrasil-iiot/hermod",
+      "path": "docs/contracts/r01-execution-instance.md",
+      "commit": "354c16edbce75f881eff462185d35111a0cb1517",
+      "sha256": "34b7baa881683a7384938953acaebd36794247869417b80a9aa2eab2bcd027c6",
+      "copy": "docs/contracts/upstream/r01-execution-instance.md"
+    }
+  ]
+}
