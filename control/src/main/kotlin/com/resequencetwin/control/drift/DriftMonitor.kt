@@ -66,13 +66,26 @@ class DriftMonitor(
         return captured
     }
 
+    /** A node whose key is held by the governance store is not eligible, whatever its reading says. */
+    private fun heldStatus(status: SetpointStatus?): SetpointStatus? {
+        val store = reconciliationStore ?: return status
+        if (status == null) return null
+        return status.copy(nodes = status.nodes.map { n ->
+            if (n.eligibleForReconciliation && store.get(n.key)?.holdReconciliation == true)
+                n.copy(eligibleForReconciliation = false) else n
+        })
+    }
+
     @Scheduled(fixedDelayString = "\${pbs.drift.interval-ms:1000}")
     fun tick() {
         if (!enabled) return
         // Merge hermod governance lifecycle annotations onto the freshly-detected (immutable) findings.
         val setpointCheck = setpointDetector.check()
         val setpointFindings = (setpointCheck?.findings ?: setpointDetector.detect()).map { f ->
-            reconciliationStore?.get(f.key)?.let { f.copy(reconciliation = it) } ?: f
+            // A key whose order is unknown or whose conflict is unresolved is held: no proposal until it is settled.
+            reconciliationStore?.get(f.key)?.let {
+                f.copy(reconciliation = it, proposal = if (it.holdReconciliation) null else f.proposal)
+            } ?: f
         }
         val base = baseline ?: try {
             captureBaseline()
@@ -112,7 +125,7 @@ class DriftMonitor(
 
         latestReport.set(DriftReport.of(sourceAvailable = true, baseline = base, observed = observedConfig,
             configFindings = configFindings, behavioralFindings = behavioral,
-            setpointFindings = setpointFindings, setpointStatus = setpointCheck?.status))
+            setpointFindings = setpointFindings, setpointStatus = heldStatus(setpointCheck?.status)))
     }
 
     companion object {
