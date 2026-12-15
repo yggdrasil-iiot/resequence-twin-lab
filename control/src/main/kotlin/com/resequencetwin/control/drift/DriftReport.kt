@@ -6,7 +6,8 @@ import com.resequencetwin.control.api.AdvisoryEnvelope
 /**
  * Read-only aggregate exposed at `GET /api/drift`. Carries the synthetic honesty envelope plus the
  * captured baseline, the latest observed config, and config + behavioral findings. The advisory
- * [reconciliationProposals] are a flattened convenience view of the per-finding proposals.
+ * [reconciliationProposals] are a flattened convenience view of the per-finding proposals; a setpoint finding
+ * that is not eligible for reconciliation has no proposal and adds nothing here.
  *
  * @property sourceAvailable false when the live source could not be read on the latest tick.
  */
@@ -46,7 +47,7 @@ data class DriftReport(
             val env = AdvisoryEnvelope.standard()
             return DriftReport(env.synthetic, env.disclaimer, sourceAvailable, baseline, observed,
                 configFindings, behavioralFindings, setpointFindings, setpointStatus,
-                configFindings.map { it.proposal } + setpointFindings.map { it.proposal })
+                configFindings.map { it.proposal } + setpointFindings.mapNotNull { it.proposal })
         }
     }
 }

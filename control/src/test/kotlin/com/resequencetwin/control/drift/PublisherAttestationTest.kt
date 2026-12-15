@@ -168,22 +168,24 @@ class PublisherAttestationTest {
 
     @Test fun `the wired detector reports the attestation, and a refused one keeps findings unverified`() {
         publishSigned()
-        val wired = DriftConfig("L1:10", "sim", "opc.tcp://127.0.0.1:1", true, canonicalFile.path, "").setpointDriftDetector()
+        val wired = testDriftConfig("L1:10", "sim", "opc.tcp://127.0.0.1:1", true, canonicalFile.path, "").setpointDriftDetector()
         val status = wired.check()!!.status
         assertEquals(SetpointProvenance.VERIFIED, status.provenance)
         assertEquals("publisher", status.attestation.publisher)
 
         val sp = listOf(RecipeSetpoint("a.b", "ns=2;s=A", 5.0, 1.0))
-        val drifted = RecipeSetpointReader { 50.0 }
+        val drifted = goodReader { 50.0 }
         val m = json.readValue(manifestBytes(), RecipeManifest::class.java)
         val signed = RealSetpointDriftDetector(sp, drifted, canonical, m, check()).check()
         assertTrue(signed.findings.single().provenanceVerified)
         assertEquals(commit, signed.findings.single().defRef)
+        assertEquals(RECONCILE_SETPOINT, signed.findings.single().proposal?.action)
 
         val refused = RealSetpointDriftDetector(sp, drifted, canonical, m, SetpointAttestation.refused("x")).check()
         assertEquals(SetpointProvenance.VERIFIED, refused.status.provenance)
         assertEquals(SetpointAttestationState.REFUSED, refused.status.attestation.state)
         assertFalse(refused.findings.single().provenanceVerified)
         assertNull(refused.findings.single().defRef)
+        assertNull(refused.findings.single().proposal)
     }
 }

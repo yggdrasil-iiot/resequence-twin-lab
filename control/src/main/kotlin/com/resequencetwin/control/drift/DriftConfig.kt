@@ -26,7 +26,16 @@ class DriftConfig(
     @Value("\${pbs.drift.recipe.enabled:false}") private val recipeEnabled: Boolean,
     @Value("\${pbs.drift.recipe.canonical-path:}") private val recipeCanonicalPath: String,
     @Value("\${pbs.drift.recipe.opcua.endpoint:}") private val recipeEndpointOverride: String,
+    @Value("\${pbs.drift.quality.max-age-ms:5000}") private val qualityMaxAgeMs: Long,
+    @Value("\${pbs.drift.quality.future-tolerance-ms:0}") private val qualityFutureToleranceMs: Long,
+    @Value("\${pbs.drift.quality.timestamp-basis:server}") private val qualityTimestampBasis: String,
+    @Value("\${pbs.drift.quality.uncertain-policy:reject}") private val qualityUncertainPolicy: String,
+    @Value("\${pbs.drift.quality.read-timeout-ms:2000}") private val qualityReadTimeoutMs: Long,
 ) {
+    /** Built at construction, so a negative time or an unknown policy name stops startup. */
+    private val qualityPolicy = SetpointQualityPolicy.of(qualityMaxAgeMs, qualityFutureToleranceMs,
+        qualityTimestampBasis, qualityUncertainPolicy, qualityReadTimeoutMs)
+
     private fun seedConfig(): ObservedConfig {
         val lanes = parseLaneTopology(lanesSpec).associate { it.id to it.capacity }
         return ObservedConfig(lanes = lanes, blocked = emptySet())
@@ -61,6 +70,7 @@ class DriftConfig(
             ?.let { runCatching { com.fasterxml.jackson.module.kotlin.jacksonObjectMapper().readValue(it, RecipeManifest::class.java) }.getOrNull() }
         val envelope = canonicalFile.parentFile?.resolve(PublisherAttestation.FILE)?.takeIf { it.isFile }?.readBytes()
         val attestation = PublisherAttestation.check(canonicalFile, bytes, manifestBytes, manifest, envelope)
-        return RealSetpointDriftDetector(loaded.setpoints, MiloRecipeSetpointReader(endpoint), bytes, manifest, attestation)
+        return RealSetpointDriftDetector(loaded.setpoints, MiloRecipeSetpointReader(endpoint, qualityPolicy.readTimeoutMs),
+            bytes, manifest, attestation, qualityPolicy)
     }
 }

@@ -3,6 +3,7 @@ package com.resequencetwin.control.drift
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -45,7 +46,7 @@ class CanonicalSetpointsWiredTest {
 
         // Fake OPC-UA read: the rpm node reads well beyond tolerance (drift); every other node reads
         // exactly its desired (within tolerance -> no finding).
-        val reader = RecipeSetpointReader { nodeId ->
+        val reader = goodReader { nodeId ->
             if (nodeId == rpm.nodeId) rpm.desired - (rpm.tolerance + 100.0)
             else loaded.setpoints.first { it.nodeId == nodeId }.desired
         }
@@ -57,6 +58,8 @@ class CanonicalSetpointsWiredTest {
         assertEquals("recipe.rpmSetpoint", f.key)
         assertEquals(rpm.desired, f.desired)
         assertTrue(f.breached)
-        assertEquals(RECONCILE_SETPOINT, f.proposal.action)
+        // The canonical here has no manifest and no publisher attestation, so the drift is reported but not
+        // eligible for reconciliation: no proposal.
+        assertNull(f.proposal)
     }
 }

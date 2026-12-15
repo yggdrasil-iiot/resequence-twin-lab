@@ -11,7 +11,7 @@ class SetpointDefRefTest {
     private val goodSha = Sha256.hex(bytes)
 
     @Test fun `verified finding carries twin-computed contentSha256 and defRef`() {
-        val reader = RecipeSetpointReader { 1200.0 }
+        val reader = goodReader { 1200.0 }
         val manifest = RecipeManifest(defRef = "cafe".repeat(10), contentSha256 = goodSha)
         val f = RealSetpointDriftDetector(setpoints, reader, bytes, manifest).detect().single()
         assertTrue(f.provenanceVerified)
@@ -20,7 +20,7 @@ class SetpointDefRefTest {
     }
 
     @Test fun `tampered manifest yields UNVERIFIED finding, no laundered reference`() {
-        val reader = RecipeSetpointReader { 1200.0 }
+        val reader = goodReader { 1200.0 }
         val manifest = RecipeManifest(defRef = "cafe".repeat(10), contentSha256 = "WRONG")
         val f = RealSetpointDriftDetector(setpoints, reader, bytes, manifest).detect().single()
         assertEquals(false, f.provenanceVerified)

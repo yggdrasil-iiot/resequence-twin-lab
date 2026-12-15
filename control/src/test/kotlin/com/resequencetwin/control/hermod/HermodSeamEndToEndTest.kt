@@ -4,9 +4,8 @@ import com.resequencetwin.control.drift.CanonicalSetpointsFile
 import com.resequencetwin.control.drift.DriftMonitor
 import com.resequencetwin.control.drift.ObservedConfig
 import com.resequencetwin.control.drift.ObservedKpi
-import com.resequencetwin.control.drift.RECONCILE_SETPOINT
 import com.resequencetwin.control.drift.RealSetpointDriftDetector
-import com.resequencetwin.control.drift.RecipeSetpointReader
+import com.resequencetwin.control.drift.goodReader
 import com.resequencetwin.control.drift.SimulatedConfigSource
 import com.resequencetwin.control.drift.SimulatedTelemetrySource
 import com.resequencetwin.control.pbs.Lane
@@ -104,7 +103,7 @@ class HermodSeamEndToEndTest {
         // --- Real detector: the committed canonical contract vs a live OPC-UA read that drifts on rpm. ---
         val loaded = CanonicalSetpointsFile.load(canonicalFile().path)
         val rpm = loaded.setpoints.first { it.key == "recipe.rpmSetpoint" }
-        val reader = RecipeSetpointReader { nodeId ->
+        val reader = goodReader { nodeId ->
             if (nodeId == rpm.nodeId) rpm.desired - (rpm.tolerance + 100.0)   // drift beyond tolerance
             else loaded.setpoints.first { it.nodeId == nodeId }.desired        // everything else on-spec
         }
@@ -119,7 +118,8 @@ class HermodSeamEndToEndTest {
         monitor.tick()
         val detected = rpmFinding(monitor)
         assertTrue(detected.breached, "rpm setpoint should be detected as drifted")
-        assertEquals(RECONCILE_SETPOINT, detected.proposal.action)
+        // Unverified, unsigned canonical: the drift is reported but carries no proposal.
+        assertNull(detected.proposal)
         assertNull(detected.reconciliation, "no hermod event seen yet -> no reconciliation annotation")
 
         // (2) hermod announces the node (NBIRTH) then parks the reconciliation run (NDATA RECONCILING).
@@ -148,7 +148,7 @@ class HermodSeamEndToEndTest {
     fun `NDATA before NBIRTH does not annotate the finding (host rule holds across the whole seam)`() {
         val loaded = CanonicalSetpointsFile.load(canonicalFile().path)
         val rpm = loaded.setpoints.first { it.key == "recipe.rpmSetpoint" }
-        val reader = RecipeSetpointReader { nodeId ->
+        val reader = goodReader { nodeId ->
             if (nodeId == rpm.nodeId) rpm.desired - (rpm.tolerance + 100.0)
             else loaded.setpoints.first { it.nodeId == nodeId }.desired
         }
