@@ -83,6 +83,21 @@
       <version>1.0.14</version>
     </dependency>
 
+    <!-- SQLite: the twin's persistent reconciliation state and recovery cursor (single instance; T3) -->
+    <dependency>
+      <groupId>org.xerial</groupId>
+      <artifactId>sqlite-jdbc</artifactId>
+      <version>3.47.1.0</version>
+    </dependency>
+
+    <!-- Embedded MQTT broker for the in-JVM reconnect test of the hermod subscriber (test scope only) -->
+    <dependency>
+      <groupId>io.moquette</groupId>
+      <artifactId>moquette-broker</artifactId>
+      <version>0.17</version>
+      <scope>test</scope>
+    </dependency>
+
     <!-- Micrometer Prometheus registry — enables /actuator/prometheus endpoint -->
     <dependency>
       <groupId>io.micrometer</groupId>

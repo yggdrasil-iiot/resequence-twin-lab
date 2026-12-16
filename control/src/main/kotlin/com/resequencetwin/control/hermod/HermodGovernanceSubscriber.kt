@@ -12,21 +12,29 @@ import org.slf4j.LoggerFactory
  * with no live session is held (up to [MAX_HELD], oldest dropped first) and applied after the next
  * NBIRTH, and asks hermod for that birth through [requestRebirth] (`Node Control/Rebirth`), at most
  * once per [rebirthIntervalMs]. Holding matters after a broker restart: hermod resends the events it
- * could not deliver, and they can reach the twin before the NBIRTH it re-subscribed too late to see. A sequence gap inside a live session is logged and the NDATA
- * still applied: every hermod NDATA carries the whole outcome of one run, so a gap loses that one
- * message but does not make the next one wrong, and a rebirth would not bring it back. On each valid NDATA, the
- * `Governance/LastEventType` header is mapped to a [ReconciliationState] and every touched `Setpoint/<key>`
- * metric is annotated with provenance (which hermod run) via [onReconciliation].
+ * could not deliver, and they can reach the twin before the NBIRTH it re-subscribed too late to see. When more
+ * than [MAX_HELD] are held the oldest is dropped, and a rebirth and a recovery pass are requested. A sequence gap
+ * inside a live session is logged, a recovery pass is requested, and the NDATA still applied: every hermod NDATA
+ * carries the whole outcome of one run, so a gap loses that one message but does not make the next one wrong.
+ *
+ * On each valid NDATA the whole event (header, R01 fields and every `Setpoint/<key>` with its value) goes to
+ * [onEvent] once. The event's `Governance/Stream` (null for a hermod run without a stream) must equal the
+ * [binding]'s stream id and the topic's group and edge must be the binding's; anything else is quarantined: counted,
+ * logged and not applied.
+ *
+ * [requestRecovery] and [requestRebirth] must only queue work: they run on the MQTT callback thread, which must
+ * never wait for an HTTP response.
  *
  * Kept pure/injected: [onMessage] is both the Paho message target and the unit-test seam, so the
  * lifecycle needs no live broker.
  */
 class HermodGovernanceSubscriber(
-    private val edge: String,
+    private val binding: StreamBinding,
     private val requestRebirth: () -> Unit = {},
+    private val requestRecovery: (RecoveryReason) -> Unit = {},
     private val now: () -> Long = System::currentTimeMillis,
     private val rebirthIntervalMs: Long = 5_000,
-    private val onReconciliation: (logicalKey: String, ann: ReconciliationAnnotation) -> Unit,
+    private val onEvent: (GovernanceEventMessage) -> Unit,
 ) {
     private val log = LoggerFactory.getLogger(HermodGovernanceSubscriber::class.java)
     private var birthSeen = false
@@ -37,6 +45,14 @@ class HermodGovernanceSubscriber(
     /** Sequence gaps seen in live sessions (each one is a hermod NDATA this twin did not receive). */
     @Volatile var gaps = 0L
         private set
+    /** Held NDATA dropped because more than [MAX_HELD] were waiting for a birth. */
+    @Volatile var heldOverflows = 0L
+        private set
+    /** NDATA not applied because its stream or topic did not match the binding. */
+    @Volatile var quarantined = 0L
+        private set
+    @Volatile var lastQuarantine: String? = null
+        private set
 
     /** Paho callback target + test seam. `topic` = `spBv1.0/{group}/{KIND}/{edge}`. */
     @Synchronized
@@ -45,7 +61,10 @@ class HermodGovernanceSubscriber(
             // {group}/{KIND}/{edge} after the "spBv1.0/" prefix: KIND at index 1, edge at index 2.
             val parts = topic.substringAfter("spBv1.0/").split("/")
             val kind = parts.getOrNull(1) ?: return
-            if (parts.getOrNull(2)?.let { it != edge } == true) return   // defensive: ignore cross-edge traffic
+            if (parts.getOrNull(0) != binding.scope.group || parts.getOrNull(2) != binding.scope.edge) {
+                if (kind == "NDATA") quarantine("topic $topic is not ${binding.scope.group}/${binding.scope.edge}")
+                return                                                   // defensive: not this binding's node
+            }
             when (kind) {
                 "NBIRTH" -> {
                     val p = SparkplugBPayloadDecoder().buildFromByteArray(bytes, null)
@@ -65,7 +84,12 @@ class HermodGovernanceSubscriber(
                 "NDATA" ->
                     if (birthSeen) applyNdata(bytes)          // hold NDATA until NBIRTH (host rule)
                     else {
-                        if (held.size == MAX_HELD) held.removeFirst()
+                        if (held.size == MAX_HELD) {
+                            held.removeFirst()
+                            heldOverflows++
+                            log.warn("hermod NDATA hold limit {} exceeded — oldest dropped, recovery requested", MAX_HELD)
+                            recover(RecoveryReason.HOLD_OVERFLOW)
+                        }
                         held.addLast(bytes)
                         log.warn("hermod NDATA held — no live NBIRTH session yet ({} held)", held.size)
                         maybeRequestRebirth()
@@ -92,6 +116,17 @@ class HermodGovernanceSubscriber(
         }
     }
 
+    private fun recover(reason: RecoveryReason) {
+        try { requestRecovery(reason) }
+        catch (e: Exception) { log.warn("hermod recovery request ({}) failed: {}", reason, e.toString()) }
+    }
+
+    private fun quarantine(why: String) {
+        quarantined++
+        lastQuarantine = why
+        log.warn("hermod governance event quarantined: {}", why)
+    }
+
     private fun maybeRequestRebirth() {
         val t = now()
         val last = lastRebirthAt
@@ -108,6 +143,7 @@ class HermodGovernanceSubscriber(
             if (seq != nextSeq) {
                 gaps++
                 log.warn("hermod NDATA sequence gap: expected {} got {} — a governance event was not received", nextSeq, seq)
+                recover(RecoveryReason.SEQ_GAP)
             }
             nextSeq = (seq + 1) % 256
         }
@@ -119,22 +155,27 @@ class HermodGovernanceSubscriber(
         val type = byName["Governance/LastEventType"]?.value as? String ?: return
         val runId = byName["Governance/LastRunId"]?.value as? String ?: return
         val at = (byName["Governance/LastEventTimestamp"]?.value as? Number)?.toLong() ?: 0L
-        val state = when (type) {
-            "CONFIRMED" -> ReconciliationState.CLEARED
-            "RECON_FAILED" -> ReconciliationState.RECONCILING_FAILED
-            "RECONCILING" -> ReconciliationState.RECONCILING
-            else -> return
+        val state = GovernanceEventMessage.stateOf(type) ?: return
+        // R01 metrics (D7); absent or null on a hermod that does not send them, and then the run id and time decide.
+        val stream = byName["Governance/Stream"]?.value as? String
+        val ev = GovernanceEventMessage(
+            stream = stream,
+            eventId = byName["Governance/EventId"]?.value as? String,
+            position = (byName["Governance/Position"]?.value as? Number)?.toLong(),
+            state = state, runId = runId, atMillis = at,
+            executionInstanceId = byName["Governance/ExecutionInstanceId"]?.value as? String,
+            runGeneration = (byName["Governance/RunGeneration"]?.value as? Number)?.toLong(),
+            nodes = p.metrics.filter { it.name.startsWith("Setpoint/") }
+                .map { GovernedValue(it.name.removePrefix("Setpoint/"), (it.value as? Number)?.toDouble()) },
+            source = EventSource.MQTT,
+        )
+        if (stream != binding.streamId) {
+            quarantine("event ${ev.eventId} names stream $stream, the binding is ${binding.streamId}")
+            return
         }
-        // R01 metrics (D7); absent on a hermod that does not send them yet, and then the run id and time decide.
-        val executionInstanceId = byName["Governance/ExecutionInstanceId"]?.value as? String
-        val runGeneration = (byName["Governance/RunGeneration"]?.value as? Number)?.toLong()
-        val eventId = byName["Governance/EventId"]?.value as? String
-        val keys = p.metrics.filter { it.name.startsWith("Setpoint/") }.map { it.name.removePrefix("Setpoint/") }
-        log.info("hermod NDATA received: type={} state={} runId={} generation={} setpoints={}",
-            type, state, runId, runGeneration, keys)
-        keys.forEach {
-            onReconciliation(it, ReconciliationAnnotation(state, runId, at, executionInstanceId, runGeneration, eventId))
-        }
+        log.info("hermod NDATA received: type={} state={} runId={} generation={} position={} setpoints={}",
+            type, state, runId, ev.runGeneration, ev.position, ev.keys)
+        onEvent(ev)
     }
 
     companion object {

@@ -48,6 +48,7 @@ class HermodSeamEndToEndTest {
 
     private val group = "Hermod"
     private val edge = "Governance"
+    private val binding = StreamBinding(null, StreamScope.DEFAULT.copy(edge = edge))
     private fun nbirthTopic() = "spBv1.0/$group/NBIRTH/$edge"
     private fun ndataTopic() = "spBv1.0/$group/NDATA/$edge"
 
@@ -111,7 +112,7 @@ class HermodSeamEndToEndTest {
 
         // --- Real seam wiring, byte-for-byte as HermodSubscribeConfig assembles it in production. ---
         val store = ReconciliationStore()
-        val subscriber = HermodGovernanceSubscriber(edge) { key, ann -> store.put(key, ann) }
+        val subscriber = HermodGovernanceSubscriber(binding) { store.putEvent(it) }
         val monitor = monitor(store, detector)
 
         // (1) Before any governance event: the real detector reports DETECTED drift, no reconciliation yet.
@@ -155,7 +156,7 @@ class HermodSeamEndToEndTest {
         val detector = RealSetpointDriftDetector(loaded.setpoints, reader)
 
         val store = ReconciliationStore()
-        val subscriber = HermodGovernanceSubscriber(edge) { key, ann -> store.put(key, ann) }
+        val subscriber = HermodGovernanceSubscriber(binding) { store.putEvent(it) }
         val monitor = monitor(store, detector)
 
         // NDATA arrives with no preceding NBIRTH: the host rule drops it, so nothing reaches the store.

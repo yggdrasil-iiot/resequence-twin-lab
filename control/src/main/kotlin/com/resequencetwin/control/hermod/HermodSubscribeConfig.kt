@@ -1,13 +1,5 @@
 package com.resequencetwin.control.hermod
 
-import org.eclipse.paho.client.mqttv3.IMqttActionListener
-import org.eclipse.paho.client.mqttv3.IMqttDeliveryToken
-import org.eclipse.paho.client.mqttv3.IMqttToken
-import org.eclipse.paho.client.mqttv3.MqttAsyncClient
-import org.eclipse.paho.client.mqttv3.MqttCallbackExtended
-import org.eclipse.paho.client.mqttv3.MqttConnectOptions
-import org.eclipse.paho.client.mqttv3.MqttMessage
-import org.eclipse.paho.client.mqttv3.persist.MemoryPersistence
 import org.eclipse.tahu.message.SparkplugBPayloadEncoder
 import org.eclipse.tahu.message.model.Metric.MetricBuilder
 import org.eclipse.tahu.message.model.MetricDataType
@@ -17,16 +9,25 @@ import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
+import java.nio.file.Files
+import java.nio.file.Path
 import java.util.Date
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 /**
- * `hermod.subscribe.*`-gated Paho wiring that turns the twin into a live Sparkplug host for hermod's
- * governance Edge Node. Mirrors [com.resequencetwin.control.drift.DriftConfig]'s `@Value`-gated bean
- * pattern; default OFF so non-subscribe deployments and unit tests are unaffected.
+ * `hermod.subscribe.*`-gated wiring that turns the twin into a live Sparkplug host for hermod's governance Edge Node.
+ * Mirrors [com.resequencetwin.control.drift.DriftConfig]'s `@Value`-gated bean pattern; default OFF so
+ * non-subscribe deployments and unit tests are unaffected.
  *
- * The [HermodGovernanceSubscriber] host logic is unit-tested directly; this Paho glue is gate-exercised.
+ * One stream is bound per twin process here (`hermod.subscribe.stream`, its group, edge and equipment); the
+ * repository and the recovery path are keyed per stream. With `hermod.subscribe.recovery.url` set, missed events are
+ * read from hermod's H3 recovery API with the bearer token in `hermod.subscribe.recovery.token-file`: on start, on
+ * every (re)connect, on a sequence or position gap, when the hold limit is exceeded, and every
+ * `hermod.subscribe.recovery.interval-ms`. Without it, nothing is recovered and nothing is held for recovery.
+ *
+ * The [HermodGovernanceSubscriber], [ReconciliationRepository] and [GovernanceRecoveryCoordinator] logic is unit-tested
+ * directly, and [HermodMqttConnection] against an embedded broker.
  */
 @Configuration
 class HermodSubscribeConfig(
@@ -34,75 +35,83 @@ class HermodSubscribeConfig(
     @Value("\${hermod.subscribe.mqtt-url:tcp://localhost:1883}") private val mqttUrl: String,
     @Value("\${hermod.subscribe.group:Hermod}") private val group: String,
     @Value("\${hermod.subscribe.edge:Governance}") private val edge: String,
+    @Value("\${hermod.subscribe.publisher:hermod}") private val publisher: String,
+    @Value("\${hermod.subscribe.stream:}") private val stream: String,
+    @Value("\${hermod.subscribe.equipment-ref:-}") private val equipmentRef: String,
+    @Value("\${hermod.subscribe.state-file:data/hermod-reconciliation.db}") private val stateFile: String,
+    @Value("\${hermod.subscribe.recovery.url:}") private val recoveryUrl: String,
+    @Value("\${hermod.subscribe.recovery.token-file:}") private val recoveryTokenFile: String,
+    @Value("\${hermod.subscribe.recovery.interval-ms:60000}") private val recoveryIntervalMs: Long,
+    @Value("\${hermod.subscribe.recovery.page-size:100}") private val recoveryPageSize: Int,
 ) {
-    /** Always available so [DriftMonitor] can merge annotations even when the subscriber is off. */
+    /** The stream this twin follows: its id (none for a hermod without a stream) and its four identifiers. */
     @Bean
-    fun reconciliationStore(): ReconciliationStore = ReconciliationStore()
+    fun governanceStreamBinding(): StreamBinding =
+        StreamBinding(stream.ifBlank { null }, StreamScope(publisher, group, edge, equipmentRef))
 
     /**
-     * Live Paho subscriber, wired only when `hermod.subscribe.enabled=true`. Subscribes the whole node
-     * namespace `spBv1.0/{group}/+/{edge}` (NBIRTH + NDATA + …) and forwards each message to the host.
-     *
-     * The subscription is (re)made on every connect, because a clean session loses it when Paho
-     * reconnects. A broker that is down at startup does not leave the twin without a subscriber: the
-     * first connect is retried every [RETRY_MS] until it succeeds, and Paho reconnects after that.
-     * The client publishes one thing, hermod's `Node Control/Rebirth` NCMD, when NDATA arrives with no
-     * live session ([HermodGovernanceSubscriber]); it never writes to the field.
+     * Always available so [com.resequencetwin.control.drift.DriftMonitor] can merge annotations even when the
+     * subscriber is off (then an empty in-memory store). With the subscriber on, the SQLite repository at
+     * `hermod.subscribe.state-file`, with the binding registered.
+     */
+    @Bean
+    fun reconciliationStore(binding: StreamBinding): ReconciliationReader =
+        if (!enabled) ReconciliationStore(binding.scope)
+        else ReconciliationRepository.open(Path.of(stateFile)).also { it.register(binding) }
+
+    /**
+     * Live subscriber, wired only when `hermod.subscribe.enabled=true`. Subscribes the whole node namespace
+     * `spBv1.0/{group}/+/{edge}` (NBIRTH + NDATA + …) and hands each message to the host. The client publishes one
+     * thing, hermod's `Node Control/Rebirth` NCMD, when NDATA arrives with no live session; it never writes to the
+     * field. Recovery runs on its own thread; the MQTT callback only queues it.
      */
     @Bean(destroyMethod = "close")
-    fun hermodMqttClient(store: ReconciliationStore): AutoCloseable? {
+    fun hermodMqttClient(store: ReconciliationReader, binding: StreamBinding): AutoCloseable? {
         if (!enabled) return null
-        val client = MqttAsyncClient(mqttUrl, "resequence-twin-$group-$edge", MemoryPersistence())
-        val subscriber = HermodGovernanceSubscriber(edge, requestRebirth = { requestRebirth(client) }) { key, ann ->
-            store.put(key, ann)
+        val repo = store as ReconciliationRepository
+        val jobs = Executors.newSingleThreadExecutor { r -> Thread(r, "hermod-recovery").apply { isDaemon = true } }
+        val timer = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "hermod-recovery-timer").apply { isDaemon = true } }
+        val coordinator = recoveryClient(binding)?.let { GovernanceRecoveryCoordinator(binding, repo, it, jobs, recoveryPageSize) }
+        if (coordinator == null) log.warn("hermod recovery API not configured: missed governance events are not recovered")
+        val recover: (RecoveryReason) -> Unit = { reason -> coordinator?.request(reason) }
+        lateinit var connection: HermodMqttConnection
+        val subscriber = HermodGovernanceSubscriber(binding, requestRebirth = { requestRebirth(connection) },
+            requestRecovery = recover, onEvent = LiveEventSink(repo, binding.scope, recover))
+        connection = HermodMqttConnection(mqttUrl, "resequence-twin-$group-$edge", "spBv1.0/$group/+/$edge",
+            onMessage = subscriber::onMessage,
+            onConnected = { reconnect -> recover(if (reconnect) RecoveryReason.RECONNECT else RecoveryReason.CONNECTED) },
+            retryMs = RETRY_MS)
+        recover(RecoveryReason.STARTUP)
+        if (coordinator != null && recoveryIntervalMs > 0) {
+            timer.scheduleWithFixedDelay({ recover(RecoveryReason.PERIODIC) }, recoveryIntervalMs, recoveryIntervalMs, TimeUnit.MILLISECONDS)
         }
-        val topicFilter = "spBv1.0/$group/+/$edge"
-        client.setCallback(object : MqttCallbackExtended {
-            override fun connectComplete(reconnect: Boolean, serverURI: String) {
-                client.subscribe(topicFilter, 1) { topic, message -> subscriber.onMessage(topic, message.payload) }
-                log.info("hermod governance subscriber {} to {} on {}", if (reconnect) "reconnected" else "connected", serverURI, topicFilter)
-            }
-            override fun connectionLost(cause: Throwable?) {
-                log.warn("hermod governance subscriber lost {}: {} (Paho reconnects)", mqttUrl, cause?.toString())
-            }
-            override fun messageArrived(topic: String, message: MqttMessage) {}
-            override fun deliveryComplete(token: IMqttDeliveryToken?) {}
-        })
-        val options = MqttConnectOptions().apply {
-            isCleanSession = true
-            isAutomaticReconnect = true    // takes over once the first connect succeeded
-        }
-        val retry = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "hermod-subscribe-connect").apply { isDaemon = true } }
-        fun connect() {
-            try {
-                client.connect(options, null, object : IMqttActionListener {
-                    override fun onSuccess(token: IMqttToken?) {}
-                    override fun onFailure(token: IMqttToken?, e: Throwable?) {
-                        log.warn("hermod governance subscriber cannot reach {} (retry in {} ms): {}", mqttUrl, RETRY_MS, e?.toString())
-                        if (!retry.isShutdown) retry.schedule(::connect, RETRY_MS, TimeUnit.MILLISECONDS)
-                    }
-                })
-            } catch (e: Exception) {
-                log.warn("hermod governance subscriber connect to {} failed (retry in {} ms): {}", mqttUrl, RETRY_MS, e.toString())
-                if (!retry.isShutdown) retry.schedule(::connect, RETRY_MS, TimeUnit.MILLISECONDS)
-            }
-        }
-        connect()
-        // Clean shutdown: stop retrying, then disconnect BEFORE close (Paho's close() throws if still connected).
+        connection.start()
         return AutoCloseable {
-            retry.shutdownNow()
-            try { if (client.isConnected) client.disconnect().waitForCompletion(2_000) } catch (_: Exception) {}
-            try { client.close() } catch (_: Exception) {}
+            timer.shutdownNow()
+            connection.close()
+            jobs.shutdownNow()
         }
     }
 
+    /** The recovery client, or null when no URL is configured. A URL without a stream or a token stops startup. */
+    private fun recoveryClient(binding: StreamBinding): GovernanceRecoveryClient? {
+        if (recoveryUrl.isBlank()) return null
+        val streamId = requireNotNull(binding.streamId) { "hermod.subscribe.recovery.url needs hermod.subscribe.stream" }
+        require(recoveryTokenFile.isNotBlank()) { "hermod.subscribe.recovery.url needs hermod.subscribe.recovery.token-file" }
+        val file = Path.of(recoveryTokenFile)
+        require(Files.isRegularFile(file)) { "hermod.subscribe.recovery.token-file is not a readable file" }
+        val token = Files.readString(file).trim()
+        require(token.isNotEmpty()) { "hermod.subscribe.recovery.token-file is empty" }
+        log.info("hermod recovery API for stream {} at {}", streamId, recoveryUrl)
+        return GovernanceRecoveryClient(recoveryUrl, token)
+    }
+
     /** Publishes `Node Control/Rebirth = true` to hermod's governance node. Skipped while disconnected. */
-    private fun requestRebirth(client: MqttAsyncClient) {
-        if (!client.isConnected) return
+    private fun requestRebirth(connection: HermodMqttConnection) {
         val payload = SparkplugBPayloadBuilder().setTimestamp(Date())
             .addMetric(MetricBuilder(SparkplugMeta.METRIC_NODE_REBIRTH, MetricDataType.Boolean, true).createMetric())
             .createPayload()
-        client.publish("spBv1.0/$group/NCMD/$edge", SparkplugBPayloadEncoder().getBytes(payload, false), 0, false)
+        connection.publish("spBv1.0/$group/NCMD/$edge", SparkplugBPayloadEncoder().getBytes(payload, false))
     }
 
     companion object {

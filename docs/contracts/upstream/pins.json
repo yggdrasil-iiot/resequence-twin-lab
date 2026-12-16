@@ -8,6 +8,14 @@
       "commit": "354c16edbce75f881eff462185d35111a0cb1517",
       "sha256": "34b7baa881683a7384938953acaebd36794247869417b80a9aa2eab2bcd027c6",
       "copy": "docs/contracts/upstream/r01-execution-instance.md"
+    },
+    {
+      "name": "h3-recovery-api",
+      "producer": "yggdrasil-iiot/hermod",
+      "path": "docs/contracts/h3-recovery-api.md",
+      "commit": "1dfe21072b8a3aa20f2ec01f84b5d8531e870e5e",
+      "sha256": "4fc567252774292c9c17531a53268e15a58a561a998d8313f5bd54880f7b0cef",
+      "copy": "docs/contracts/upstream/h3-recovery-api.md"
     }
   ]
 }

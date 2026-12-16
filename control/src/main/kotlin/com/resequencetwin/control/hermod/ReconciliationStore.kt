@@ -1,7 +1,11 @@
 package com.resequencetwin.control.hermod
 
+import com.resequencetwin.control.hermod.ReconciliationStore.ResolveResult
+
 /**
- * Thread-safe side-store of reconciliation annotations keyed by logical setpoint key.
+ * Thread-safe in-memory side-store of reconciliation annotations keyed by logical setpoint key, for one stream
+ * scope. The persistent, multi-stream store is [ReconciliationRepository]; this one is used when the hermod
+ * subscriber is off and by the T2 transition tests.
  *
  * Why a side-store: `DriftMonitor.tick()` rebuilds its report from fresh, immutable
  * [com.resequencetwin.control.drift.SetpointDriftFinding] instances every ~1s, while the subscriber
@@ -13,11 +17,21 @@ package com.resequencetwin.control.hermod
  * order (a resend after a broker outage, a held NDATA applied after a later birth, or a re-run of the same
  * runId), and an older execution or a progress event must not replace the outcome of a newer one.
  */
-class ReconciliationStore {
+class ReconciliationStore(
+    /** The one stream scope this in-memory store holds; scoped lookups for any other scope find nothing. */
+    private val scope: StreamScope = StreamScope.DEFAULT,
+) : ReconciliationReader {
     private class Entry(val annotation: ReconciliationAnnotation, val seenEventIds: Set<String>, val counts: Counts)
 
     /** Per-key tally of what the store did with the events it received. */
-    data class Counts(val applied: Int = 0, val duplicate: Int = 0, val ignored: Int = 0, val conflicts: Int = 0)
+    data class Counts(val applied: Int = 0, val duplicate: Int = 0, val ignored: Int = 0, val conflicts: Int = 0) {
+        fun after(outcome: ReconciliationTransition.Outcome): Counts = when (outcome) {
+            ReconciliationTransition.Outcome.APPLIED, ReconciliationTransition.Outcome.ORDER_UNKNOWN -> copy(applied = applied + 1)
+            ReconciliationTransition.Outcome.DUPLICATE -> copy(duplicate = duplicate + 1)
+            ReconciliationTransition.Outcome.CONFLICT -> copy(conflicts = conflicts + 1)
+            else -> copy(ignored = ignored + 1)
+        }
+    }
 
     enum class ResolveResult { RESOLVED, UNKNOWN_CONFLICT, ALREADY_RESOLVED, INVALID }
 
@@ -28,20 +42,19 @@ class ReconciliationStore {
         val cur = byKey[logicalKey]
         val step = ReconciliationTransition.next(logicalKey, cur?.annotation, cur?.seenEventIds ?: emptySet(), ann)
         val seen = (cur?.seenEventIds ?: emptySet()).let { s -> ann.eventId?.let { s + it } ?: s }
-        val c = cur?.counts ?: Counts()
-        val counts = when (step.outcome) {
-            ReconciliationTransition.Outcome.APPLIED, ReconciliationTransition.Outcome.ORDER_UNKNOWN ->
-                c.copy(applied = c.applied + 1)
-            ReconciliationTransition.Outcome.DUPLICATE -> c.copy(duplicate = c.duplicate + 1)
-            ReconciliationTransition.Outcome.CONFLICT -> c.copy(conflicts = c.conflicts + 1)
-            else -> c.copy(ignored = c.ignored + 1)
-        }
-        byKey[logicalKey] = Entry(step.annotation, seen, counts)
+        byKey[logicalKey] = Entry(step.annotation, seen, (cur?.counts ?: Counts()).after(step.outcome))
         return step.outcome
     }
 
+    /** Puts every key of one event, each with the value the event carried for it. */
+    @Synchronized
+    fun putEvent(ev: GovernanceEventMessage): Map<String, ReconciliationTransition.Outcome> =
+        ev.keys.associateWith { put(it, ev.annotation(it)) }
+
     @Synchronized
     fun get(logicalKey: String): ReconciliationAnnotation? = byKey[logicalKey]?.annotation
+
+    override fun get(key: ScopedKey): ReconciliationAnnotation? = if (key.scope == scope) get(key.logicalKey) else null
 
     @Synchronized
     fun counts(logicalKey: String): Counts = byKey[logicalKey]?.counts ?: Counts()
@@ -54,10 +67,8 @@ class ReconciliationStore {
     fun markConflictsLedgerChecked(): Int {
         var n = 0
         for ((k, e) in byKey.entries.toList()) {
-            val cf = e.annotation.conflict ?: continue
-            if (cf.resolution != null || cf.ledgerChecked) continue
-            byKey[k] = Entry(e.annotation.copy(state = ReconciliationState.CONFLICT,
-                conflict = cf.copy(ledgerChecked = true)), e.seenEventIds, e.counts)
+            val checked = ReconciliationTransition.ledgerChecked(e.annotation) ?: continue
+            byKey[k] = Entry(checked, e.seenEventIds, e.counts)
             n++
         }
         return n
@@ -70,21 +81,9 @@ class ReconciliationStore {
     @Synchronized
     fun resolve(logicalKey: String, conflictId: String, resolution: ConflictResolution): ResolveResult {
         val e = byKey[logicalKey] ?: return ResolveResult.UNKNOWN_CONFLICT
-        val cf = e.annotation.conflict?.takeIf { it.conflictId == conflictId } ?: return ResolveResult.UNKNOWN_CONFLICT
-        if (cf.resolution != null) return ResolveResult.ALREADY_RESOLVED
-        if (resolution.resolvedBy.isBlank()) return ResolveResult.INVALID
-        if (resolution.outcome != ReconciliationState.CLEARED && resolution.outcome != ReconciliationState.RECONCILING_FAILED)
-            return ResolveResult.INVALID
-        val known = cf.events.mapNotNull { it.eventId }.toSet()
-        if (known.isNotEmpty() && (resolution.eventIds.isEmpty() || !known.containsAll(resolution.eventIds)))
-            return ResolveResult.INVALID
-        // The conflict's own execution is still the key's execution unless a newer one took it; only then is the
-        // resolved outcome the key's state.
-        val sameExecution = cf.events.any { it.runId == e.annotation.runId && it.runGeneration == e.annotation.runGeneration }
-        val state = if (sameExecution) resolution.outcome else e.annotation.state
-        byKey[logicalKey] = Entry(e.annotation.copy(state = state, conflict = cf.copy(resolution = resolution)),
-            e.seenEventIds, e.counts)
-        return ResolveResult.RESOLVED
+        val (result, resolved) = ReconciliationTransition.resolve(e.annotation, conflictId, resolution)
+        if (resolved != null) byKey[logicalKey] = Entry(resolved, e.seenEventIds, e.counts)
+        return result
     }
 }
 
@@ -160,6 +159,31 @@ object ReconciliationTransition {
     private fun sameExecution(e: ConflictEvent, ev: ReconciliationAnnotation): Boolean =
         if (e.runGeneration != null && ev.runGeneration != null) e.runGeneration == ev.runGeneration
         else e.runId == ev.runId
+
+    /** The annotation with its open conflict marked ledger-checked (shown as CONFLICT); null when there is none to mark. */
+    fun ledgerChecked(a: ReconciliationAnnotation): ReconciliationAnnotation? {
+        val cf = a.conflict ?: return null
+        if (cf.resolution != null || cf.ledgerChecked) return null
+        return a.copy(state = ReconciliationState.CONFLICT, conflict = cf.copy(ledgerChecked = true))
+    }
+
+    /** The R01 D11 resolution rule for [cur]: the result, and the resolved annotation when it was [ResolveResult.RESOLVED]. */
+    fun resolve(cur: ReconciliationAnnotation, conflictId: String, resolution: ConflictResolution):
+        Pair<ResolveResult, ReconciliationAnnotation?> {
+        val cf = cur.conflict?.takeIf { it.conflictId == conflictId } ?: return ResolveResult.UNKNOWN_CONFLICT to null
+        if (cf.resolution != null) return ResolveResult.ALREADY_RESOLVED to null
+        if (resolution.resolvedBy.isBlank()) return ResolveResult.INVALID to null
+        if (resolution.outcome != ReconciliationState.CLEARED && resolution.outcome != ReconciliationState.RECONCILING_FAILED)
+            return ResolveResult.INVALID to null
+        val known = cf.events.mapNotNull { it.eventId }.toSet()
+        if (known.isNotEmpty() && (resolution.eventIds.isEmpty() || !known.containsAll(resolution.eventIds)))
+            return ResolveResult.INVALID to null
+        // The conflict's own execution is still the key's execution unless a newer one took it; only then is the
+        // resolved outcome the key's state.
+        val sameExecution = cf.events.any { it.runId == cur.runId && it.runGeneration == cur.runGeneration }
+        val state = if (sameExecution) resolution.outcome else cur.state
+        return ResolveResult.RESOLVED to cur.copy(state = state, conflict = cf.copy(resolution = resolution))
+    }
 
     private fun evidence(a: ReconciliationAnnotation) =
         ConflictEvent(a.state, a.runId, a.atMillis, a.executionInstanceId, a.runGeneration, a.eventId)

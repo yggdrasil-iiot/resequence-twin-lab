@@ -30,6 +30,11 @@ data class SetpointDriftFinding(
     val proposal: ReconciliationProposal?,
     /** Governance lifecycle annotation from hermod's Sparkplug surface; null until an event is seen. */
     val reconciliation: ReconciliationAnnotation? = null,
+    /**
+     * True while hermod's stream is being recovered: [reconciliation] is the last committed state, events may be
+     * missing, and no proposal is made.
+     */
+    val reconciliationRecovering: Boolean = false,
     val defRef: String? = null,              // provenance (from manifest) — null when UNVERIFIED
     val contentSha256: String? = null,       // the hash the TWIN computed — null when UNVERIFIED
     // true only when twin's hash == manifest.contentSha256 and the publisher attestation was not refused
