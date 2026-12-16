@@ -36,6 +36,8 @@ data class ReconciliationAnnotation(
     val orderUnknown: Boolean = false,
     /** Both terminal outcomes seen for one execution; kept with both events until a resolution is recorded. */
     val conflict: ReconciliationConflict? = null,
+    /** The setpoint value the applied event carried for this key; null when it carried none. */
+    val value: Double? = null,
 ) {
     /** True while the key must not be reconciled: its order is unknown, or a conflict is not resolved. */
     val holdReconciliation: Boolean get() = orderUnknown || (conflict != null && conflict.resolution == null)

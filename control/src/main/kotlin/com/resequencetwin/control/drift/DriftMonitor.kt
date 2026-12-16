@@ -1,6 +1,9 @@
 package com.resequencetwin.control.drift
 
-import com.resequencetwin.control.hermod.ReconciliationStore
+import com.resequencetwin.control.hermod.ReconciliationReader
+import com.resequencetwin.control.hermod.ScopedKey
+import com.resequencetwin.control.hermod.StreamBinding
+import com.resequencetwin.control.hermod.StreamScope
 import com.resequencetwin.control.stream.LivePbsProcessor
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
@@ -34,7 +37,10 @@ class DriftMonitor(
     private val setpointDetector: SetpointDriftDetector,
     // Side-store of hermod governance annotations; nullable so non-subscribe deployments are unaffected.
     // The HermodSubscribeConfig bean makes this present by default (subscriber writes it only when enabled).
-    private val reconciliationStore: ReconciliationStore? = null,
+    private val reconciliationStore: ReconciliationReader? = null,
+    // The hermod stream whose annotations apply to this twin's setpoints; lookups use its four identifiers and the
+    // logical key, so another equipment's state for the same key is never merged. Null: the default scope.
+    private val governanceBinding: StreamBinding? = null,
     @Value("\${pbs.drift.enabled:true}") private val enabled: Boolean,
     @Value("\${pbs.drift.ewma-alpha:0.3}") ewmaAlpha: Double,
     @Value("\${pbs.drift.residual-threshold:2.0}") residualThreshold: Double,
@@ -66,12 +72,17 @@ class DriftMonitor(
         return captured
     }
 
-    /** A node whose key is held by the governance store is not eligible, whatever its reading says. */
-    private fun heldStatus(status: SetpointStatus?): SetpointStatus? {
+    private val scope: StreamScope get() = governanceBinding?.scope ?: StreamScope.DEFAULT
+
+    /**
+     * A node whose key is held by the governance store is not eligible, whatever its reading says; nor is any node
+     * while the stream is recovering.
+     */
+    private fun heldStatus(status: SetpointStatus?, recovering: Boolean): SetpointStatus? {
         val store = reconciliationStore ?: return status
         if (status == null) return null
         return status.copy(nodes = status.nodes.map { n ->
-            if (n.eligibleForReconciliation && store.get(n.key)?.holdReconciliation == true)
+            if (n.eligibleForReconciliation && (recovering || store.get(ScopedKey(scope, n.key))?.holdReconciliation == true))
                 n.copy(eligibleForReconciliation = false) else n
         })
     }
@@ -80,12 +91,17 @@ class DriftMonitor(
     fun tick() {
         if (!enabled) return
         // Merge hermod governance lifecycle annotations onto the freshly-detected (immutable) findings.
+        // While the stream is recovering, the annotation is the last committed one and events may be missing:
+        // the finding says so and nothing is proposed.
+        val recovery = reconciliationStore?.recoveryStatus(scope)
+        val recovering = recovery?.recovering == true
         val setpointCheck = setpointDetector.check()
         val setpointFindings = (setpointCheck?.findings ?: setpointDetector.detect()).map { f ->
             // A key whose order is unknown or whose conflict is unresolved is held: no proposal until it is settled.
-            reconciliationStore?.get(f.key)?.let {
-                f.copy(reconciliation = it, proposal = if (it.holdReconciliation) null else f.proposal)
-            } ?: f
+            val ann = reconciliationStore?.get(ScopedKey(scope, f.key))
+            if (ann == null && !recovering) f
+            else f.copy(reconciliation = ann ?: f.reconciliation, reconciliationRecovering = recovering,
+                proposal = if (recovering || ann?.holdReconciliation == true) null else f.proposal)
         }
         val base = baseline ?: try {
             captureBaseline()
@@ -125,7 +141,8 @@ class DriftMonitor(
 
         latestReport.set(DriftReport.of(sourceAvailable = true, baseline = base, observed = observedConfig,
             configFindings = configFindings, behavioralFindings = behavioral,
-            setpointFindings = setpointFindings, setpointStatus = heldStatus(setpointCheck?.status)))
+            setpointFindings = setpointFindings, setpointStatus = heldStatus(setpointCheck?.status, recovering),
+            governanceRecovery = recovery))
     }
 
     companion object {

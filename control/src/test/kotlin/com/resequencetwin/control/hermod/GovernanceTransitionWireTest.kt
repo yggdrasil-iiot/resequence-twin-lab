@@ -34,6 +34,7 @@ import kotlin.test.assertTrue
  */
 class GovernanceTransitionWireTest {
     private val edge = "Governance"
+    private val binding = StreamBinding(null, StreamScope.DEFAULT.copy(edge = edge))
     private val ndata = "spBv1.0/Hermod/NDATA/$edge"
     private val key = "recipe.rpmSetpoint"
 
@@ -57,7 +58,7 @@ class GovernanceTransitionWireTest {
         return SparkplugBPayloadEncoder().getBytes(b.createPayload(), false)
     }
 
-    private fun wired(store: ReconciliationStore) = HermodGovernanceSubscriber(edge) { k, ann -> store.put(k, ann) }
+    private fun wired(store: ReconciliationStore) = HermodGovernanceSubscriber(binding) { store.putEvent(it) }
         .also { it.onMessage("spBv1.0/Hermod/NBIRTH/$edge", nbirth()) }
 
     @Test fun `the R01 metrics reach the annotation`() {

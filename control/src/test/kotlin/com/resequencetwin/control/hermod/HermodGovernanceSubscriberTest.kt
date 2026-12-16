@@ -18,6 +18,7 @@ class HermodGovernanceSubscriberTest {
 
     private val group = "Hermod"
     private val edge = "Governance"
+    private val binding = StreamBinding(null, StreamScope.DEFAULT.copy(edge = edge))
     private fun nbirthTopic() = "spBv1.0/$group/NBIRTH/$edge"
     private fun ndataTopic() = "spBv1.0/$group/NDATA/$edge"
     private fun ndeathTopic() = "spBv1.0/$group/NDEATH/$edge"
@@ -58,7 +59,7 @@ class HermodGovernanceSubscriberTest {
 
     @Test fun `NBIRTH then NDATA CONFIRMED fires a CLEARED annotation with provenance`() {
         val seen = mutableListOf<Pair<String, ReconciliationAnnotation>>()
-        val sub = HermodGovernanceSubscriber(edge) { key, ann -> seen += key to ann }
+        val sub = HermodGovernanceSubscriber(binding) { ev -> ev.keys.forEach { seen += it to ev.annotation(it) } }
 
         sub.onMessage(nbirthTopic(), nbirthBytes())
         sub.onMessage(ndataTopic(), ndataBytes("CONFIRMED", "wf-1", 1234L, "recipe.rpmSetpoint", 1450.0))
@@ -73,7 +74,7 @@ class HermodGovernanceSubscriberTest {
 
     @Test fun `NDATA arriving before any NBIRTH is not acted on (Sparkplug host rule)`() {
         val seen = mutableListOf<Pair<String, ReconciliationAnnotation>>()
-        val sub = HermodGovernanceSubscriber(edge) { key, ann -> seen += key to ann }
+        val sub = HermodGovernanceSubscriber(binding) { ev -> ev.keys.forEach { seen += it to ev.annotation(it) } }
 
         sub.onMessage(ndataTopic(), ndataBytes("CONFIRMED", "wf-1", 1234L, "recipe.rpmSetpoint", 1450.0))
 
@@ -82,7 +83,7 @@ class HermodGovernanceSubscriberTest {
 
     @Test fun `NDATA held before NBIRTH is applied once the birth arrives`() {
         val store = ReconciliationStore()
-        val sub = HermodGovernanceSubscriber(edge) { key, ann -> store.put(key, ann) }
+        val sub = HermodGovernanceSubscriber(binding) { store.putEvent(it) }
         sub.onMessage(ndataTopic(), ndataBytes("CONFIRMED", "wf-resent", 1234L, "k", 1.0, seq = 9L))
         assertEquals(null, store.get("k"))
         sub.onMessage(nbirthTopic(), nbirthBytes())
@@ -94,7 +95,7 @@ class HermodGovernanceSubscriberTest {
 
     @Test fun `RECON_FAILED maps to RECONCILING_FAILED`() {
         val seen = mutableListOf<Pair<String, ReconciliationAnnotation>>()
-        val sub = HermodGovernanceSubscriber(edge) { key, ann -> seen += key to ann }
+        val sub = HermodGovernanceSubscriber(binding) { ev -> ev.keys.forEach { seen += it to ev.annotation(it) } }
 
         sub.onMessage(nbirthTopic(), nbirthBytes())
         sub.onMessage(ndataTopic(), ndataBytes("RECON_FAILED", "wf-2", 55L, "recipe.rpmSetpoint", 1450.0))
@@ -105,7 +106,7 @@ class HermodGovernanceSubscriberTest {
 
     @Test fun `RECONCILING maps to RECONCILING`() {
         val seen = mutableListOf<Pair<String, ReconciliationAnnotation>>()
-        val sub = HermodGovernanceSubscriber(edge) { key, ann -> seen += key to ann }
+        val sub = HermodGovernanceSubscriber(binding) { ev -> ev.keys.forEach { seen += it to ev.annotation(it) } }
 
         sub.onMessage(nbirthTopic(), nbirthBytes())
         sub.onMessage(ndataTopic(), ndataBytes("RECONCILING", "wf-3", 99L, "recipe.rpmSetpoint", 1500.0))
@@ -115,7 +116,7 @@ class HermodGovernanceSubscriberTest {
 
     @Test fun `malformed NDATA bytes are dropped without throwing or firing a callback`() {
         val seen = mutableListOf<Pair<String, ReconciliationAnnotation>>()
-        val sub = HermodGovernanceSubscriber(edge) { key, ann -> seen += key to ann }
+        val sub = HermodGovernanceSubscriber(binding) { ev -> ev.keys.forEach { seen += it to ev.annotation(it) } }
 
         sub.onMessage(nbirthTopic(), nbirthBytes())
         sub.onMessage(ndataTopic(), byteArrayOf(1, 2, 3, 4))   // not a valid Sparkplug B payload
@@ -127,7 +128,7 @@ class HermodGovernanceSubscriberTest {
 
     @Test fun `NDEATH of the current session stops NDATA until the next NBIRTH`() {
         val seen = mutableListOf<Pair<String, ReconciliationAnnotation>>()
-        val sub = HermodGovernanceSubscriber(edge) { key, ann -> seen += key to ann }
+        val sub = HermodGovernanceSubscriber(binding) { ev -> ev.keys.forEach { seen += it to ev.annotation(it) } }
         sub.onMessage(nbirthTopic(), nbirthBytes(bdSeq = 7L))
         sub.onMessage(ndeathTopic(), ndeathBytes(7L))
         sub.onMessage(ndataTopic(), ndataBytes("CONFIRMED", "wf-1", 1L, "k", 1.0, seq = 1L))
@@ -140,7 +141,7 @@ class HermodGovernanceSubscriberTest {
 
     @Test fun `an NDEATH from an older session does not end the current one`() {
         val seen = mutableListOf<Pair<String, ReconciliationAnnotation>>()
-        val sub = HermodGovernanceSubscriber(edge) { key, ann -> seen += key to ann }
+        val sub = HermodGovernanceSubscriber(binding) { ev -> ev.keys.forEach { seen += it to ev.annotation(it) } }
         sub.onMessage(nbirthTopic(), nbirthBytes(bdSeq = 8L))
         sub.onMessage(ndeathTopic(), ndeathBytes(7L))          // late will of the session before
         sub.onMessage(ndataTopic(), ndataBytes("CONFIRMED", "wf-1", 1L, "k", 1.0, seq = 1L))
@@ -149,7 +150,7 @@ class HermodGovernanceSubscriberTest {
 
     @Test fun `NDATA with no live session requests a rebirth, at most once per interval`() {
         var clock = 0L; var rebirths = 0
-        val sub = HermodGovernanceSubscriber(edge, requestRebirth = { rebirths++ }, now = { clock }, rebirthIntervalMs = 5_000) { _, _ -> }
+        val sub = HermodGovernanceSubscriber(binding, requestRebirth = { rebirths++ }, now = { clock }, rebirthIntervalMs = 5_000) { }
         sub.onMessage(ndataTopic(), ndataBytes("CONFIRMED", "wf-1", 1L, "k", 1.0))
         sub.onMessage(ndataTopic(), ndataBytes("CONFIRMED", "wf-2", 2L, "k", 1.0, seq = 2L))
         assertEquals(1, rebirths)
@@ -161,7 +162,7 @@ class HermodGovernanceSubscriberTest {
     @Test fun `a sequence gap in a live session is counted and the NDATA still applied`() {
         val seen = mutableListOf<Pair<String, ReconciliationAnnotation>>()
         var rebirths = 0
-        val sub = HermodGovernanceSubscriber(edge, requestRebirth = { rebirths++ }) { key, ann -> seen += key to ann }
+        val sub = HermodGovernanceSubscriber(binding, requestRebirth = { rebirths++ }) { ev -> ev.keys.forEach { seen += it to ev.annotation(it) } }
         sub.onMessage(nbirthTopic(), nbirthBytes())
         sub.onMessage(ndataTopic(), ndataBytes("CONFIRMED", "wf-1", 1L, "k", 1.0, seq = 1L))
         sub.onMessage(ndataTopic(), ndataBytes("CONFIRMED", "wf-3", 3L, "k", 1.0, seq = 3L))   // seq 2 lost
@@ -172,7 +173,7 @@ class HermodGovernanceSubscriberTest {
     }
 
     @Test fun `the sequence wraps from 255 to 0 without a gap`() {
-        val sub = HermodGovernanceSubscriber(edge) { _, _ -> }
+        val sub = HermodGovernanceSubscriber(binding) { }
         sub.onMessage(nbirthTopic(), nbirthBytes())
         for (n in 1..255) sub.onMessage(ndataTopic(), ndataBytes("RECONCILING", "wf", n.toLong(), "k", 1.0, seq = n.toLong()))
         sub.onMessage(ndataTopic(), ndataBytes("CONFIRMED", "wf", 300L, "k", 1.0, seq = 0L))
@@ -181,7 +182,7 @@ class HermodGovernanceSubscriberTest {
 
     @Test fun `the store keeps the later event when an older one arrives after it`() {
         val store = ReconciliationStore()
-        val sub = HermodGovernanceSubscriber(edge) { key, ann -> store.put(key, ann) }
+        val sub = HermodGovernanceSubscriber(binding) { store.putEvent(it) }
         sub.onMessage(nbirthTopic(), nbirthBytes())
         sub.onMessage(ndataTopic(), ndataBytes("CONFIRMED", "wf-new", 2000L, "k", 1.0, seq = 1L))
         sub.onMessage(ndataTopic(), ndataBytes("RECONCILING", "wf-old", 1000L, "k", 1.0, seq = 2L))

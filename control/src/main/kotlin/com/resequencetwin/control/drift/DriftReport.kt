@@ -2,6 +2,7 @@ package com.resequencetwin.control.drift
 
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.resequencetwin.control.api.AdvisoryEnvelope
+import com.resequencetwin.control.hermod.GovernanceRecoveryStatus
 
 /**
  * Read-only aggregate exposed at `GET /api/drift`. Carries the synthetic honesty envelope plus the
@@ -23,6 +24,8 @@ data class DriftReport(
     /** Provenance and per-node state of the recipe-setpoint check; null when the check is off or did not run. */
     @field:JsonProperty("setpointStatus")         val setpointStatus: SetpointStatus?,
     @field:JsonProperty("reconciliationProposals") val reconciliationProposals: List<ReconciliationProposal>,
+    /** Recovery of the hermod stream from its recovery API; null when it is not recovered from the API. */
+    @field:JsonProperty("governanceRecovery")     val governanceRecovery: GovernanceRecoveryStatus? = null,
 ) {
     companion object {
         /** Initial report before the first tick (or while the scheduler is disabled). */
@@ -43,11 +46,12 @@ data class DriftReport(
             behavioralFindings: List<BehavioralDriftFinding>,
             setpointFindings: List<SetpointDriftFinding> = emptyList(),
             setpointStatus: SetpointStatus? = null,
+            governanceRecovery: GovernanceRecoveryStatus? = null,
         ): DriftReport {
             val env = AdvisoryEnvelope.standard()
             return DriftReport(env.synthetic, env.disclaimer, sourceAvailable, baseline, observed,
                 configFindings, behavioralFindings, setpointFindings, setpointStatus,
-                configFindings.map { it.proposal } + setpointFindings.mapNotNull { it.proposal })
+                configFindings.map { it.proposal } + setpointFindings.mapNotNull { it.proposal }, governanceRecovery)
         }
     }
 }

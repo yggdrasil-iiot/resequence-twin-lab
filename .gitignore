@@ -59,3 +59,7 @@ grafana/data/
 # solver package — separate venv + caches
 solver/.venv/
 solver/**/__pycache__/
+
+# hermod reconciliation state (SQLite, hermod.subscribe.state-file default)
+/data/
+control/data/
