@@ -104,7 +104,7 @@
 - 본 오라클은 용량 준수 완화 모델(Capacity-Respecting Relaxation)을 채택하여 휴리스틱의 성능을 보수적으로 상한 검증하며, **오프라인 측정 전용 도구로서 실제 런타임 제어 루프는 초경량 다목적 휴리스틱이 담당**합니다 ([`solver/`](solver/), [`research/optimality-gap.md`](research/optimality-gap.md), [ADR-002](docs/adr/ADR-002-sequencing-solver.md) 참조).
 
 #### ③ 자동화 테스트 수트 검증 현황
-- **Kotlin 제어 서비스 수트**: 단위 및 회귀 테스트 **246개 실행 (244개 통과, 2건 스킵, 100% BUILD SUCCESS)** (`mvn -f control/pom.xml test -Dtest="!IngestProjectionTest,!TwinStateQueryTest"`). ※ 외부 라이브 인프라(Ditto/Kafka) 연동이 필요한 2개 통합 테스트 클래스(`IngestProjectionTest`, `TwinStateQueryTest`)를 제외한 오프라인 테스트 수트입니다(제외 없이 전체 실행 시 248개 중 2건 에러 발생).
+- **Kotlin 제어 서비스 수트**: 단위 및 회귀 테스트 **335개 실행 (333개 통과, 2건 스킵, 100% BUILD SUCCESS)** (`mvn -f control/pom.xml test -Dtest="!IngestProjectionTest,!TwinStateQueryTest"`). ※ 외부 라이브 인프라(Ditto/Kafka) 연동이 필요한 2개 통합 테스트 클래스(`IngestProjectionTest`, `TwinStateQueryTest`)를 제외한 오프라인 테스트 수트입니다(제외 없이 전체 실행 시 248개 중 2건 에러 발생).
 - **Python 보조 컴포넌트 수트**: 에이전트(49개) + 시각화(85개) + 오프라인 솔버 오라클(24개) + 시뮬레이션(85개 통과, 1건 deselect) = **총 243개 오프라인 테스트 통과** (`pytest`).
 
 ---
@@ -159,7 +159,7 @@ docker compose up -d
 
 ### 2단계: 제어 서비스 단위 및 회귀 테스트 (Kotlin / Maven)
 ```bash
-# 오프라인 단위/회귀 테스트 수트 (246개 실행: 244 통과, 2 스킵 / 외부 인프라 의존 테스트 2개 제외)
+# 오프라인 단위/회귀 테스트 수트 (335개 실행: 333 통과, 2 스킵 / 외부 인프라 의존 테스트 2개 제외)
 mvn -f control/pom.xml test -Dtest="!IngestProjectionTest,!TwinStateQueryTest"
 ```
 
@@ -312,6 +312,9 @@ curl -s http://localhost:8081/actuator/prometheus | grep pbs_drift
    이제 트윈은 값을 비교하기 전에 각 읽기 결과의 품질과 신선도를 먼저 판단합니다. 값을 읽을 때 OPC UA 서버에 두 타임스탬프를 모두 요청해 원본 StatusCode, 소스 타임스탬프, 서버 타임스탬프, 결과 수신 시각을 보관하며, 실패하거나 시간 초과된 읽기는 값이 아니라 실패한 읽기로 처리합니다. 검사는 읽기 실패나 시간 초과(`UNREADABLE`), StatusCode 누락(`UNKNOWN`), Bad이거나 `reject` 정책의 Uncertain(`INVALID_QUALITY`), 값 누락이나 숫자가 아닌 경우(`UNREADABLE`), NaN이나 무한대(`INVALID_VALUE`), 정책 기준 타임스탬프 누락(`UNKNOWN`), 최대 경과 시간 초과(`STALE`), 기준 시각보다 앞선 시각(`FUTURE_TIMESTAMP`) 순으로 진행하며 첫 실패가 결과를 결정합니다. 이 검사를 모두 통과해야 비로소 값을 비교해 `IN_TOLERANCE`나 `DRIFTED`로 분류합니다. `setpointStatus.nodes`의 각 노드는 `quality`, `statusCode`, `sourceTimestamp`, `serverTimestamp`, `ageMs`, `reason`, `eligibleForReconciliation`을 추가로 보고하며, 값을 비교하지 않은 경우에는 `observed`를 null로 두어 응답에 유한하지 않은 숫자가 실리지 않게 합니다. `complete`는 모든 노드가 사용 가능한 읽기 결과(`IN_TOLERANCE` 또는 `DRIFTED`)를 냈을 때만 true가 됩니다. 드리프트가 발생한 노드는 읽기가 Good이고 `provenance`가 `VERIFIED`, `attestation`이 `SIGNED`일 때만 조정 대상이 되어 탐지 결과에 `RECONCILE_SETPOINT` 제안이 실리며, 그렇지 않으면 드리프트는 그대로 보고하되 `proposal`을 null로 둡니다. 관련 설정은 `pbs.drift.quality.*` 아래의 `max-age-ms`(기본값 5000), `future-tolerance-ms`(기본값 0), `timestamp-basis`(`server` 또는 `source`, 기본값 `server`), `uncertain-policy`(`reject` 또는 `accept`, 기본값 `reject`), `read-timeout-ms`(기본값 2000)이며, 음수 시간이나 알 수 없는 값이 들어오면 시작을 중단합니다. 기본 기준을 `server`로 둔 이유는 바뀌지 않은 설정값이 오래된 소스 타임스탬프를 그대로 유지하므로, 소스 타임스탬프로 경과 시간을 재면 안정된 설정값이 모두 오래된 값으로 판정되기 때문입니다.
 2. **거버넌스 이벤트 수신자 (`hermod/HermodGovernanceSubscriber`)**:
    트윈 시스템은 **Sparkplug B 구독자**(`STATE` 메시지를 발행하지 않아 정식 호스트 애플리케이션은 아니며, hermod 거버넌스 노드로 보내는 `Node Control/Rebirth` NCMD 외에는 어떤 메시지도 발행하지 않고 현장에는 전혀 쓰지 않음)로 동작하여 상위 거버넌스 엔진이 발행하는 수명주기 이벤트를 구독합니다. `NBIRTH` 이전이나 현재 세션의 `NDEATH` 이후에 `NDATA`가 오면 보관해 두고 5초에 최대 한 번 `Node Control/Rebirth`로 hermod에 재출생(rebirth)을 요청하며, 보관한 메시지는 다음 `NBIRTH` 뒤에 반영합니다. 설정값 키의 모든 이벤트는 도착 순서가 아니라 실행과 생명주기 기준으로 판정하는 단일 전이 규칙(`ReconciliationTransition`)을 거칩니다. 먼저 그 키에 이미 적용된 `Governance/EventId`를 담은 이벤트는 중복으로 집계합니다. 다음으로 저장된 상태와 새 이벤트에 모두 `Governance/RunGeneration`이 있으면 `runId`가 같더라도 세대가 더 큰 쪽을 새 실행으로 받아들이고 세대가 더 작은 이벤트는 무시하며, 세대가 있는 상태는 세대가 없는 메시지로 교체하지 않습니다. 아직 R01 메트릭을 보내지 않는 hermod의 메시지처럼 세대가 없을 때는 같은 `runId`를 같은 실행으로 보고 서로 다른 실행은 이벤트 시각(`Governance/LastEventTimestamp`)으로 순서를 정하되, 서로 다른 두 실행의 시각이 같으면 현재 상태를 유지하고 `orderUnknown`으로 표시한 뒤 그 키의 조정을 보류합니다. 같은 실행 안에서는 시각과 관계없이 종료 이벤트(`CONFIRMED`, `RECON_FAILED`)가 `RECONCILING`보다 우선하며, 같은 종료 이벤트가 두 번 들어오면 중복으로 처리합니다. 한 실행에서 `CONFIRMED`와 `RECON_FAILED`가 모두 보고되면 트윈은 먼저 도착한 결과를 잠정 유지하면서 두 이벤트를 `conflict`로 함께 기록하고 조정을 보류하며, 원장 확인 뒤에는 도착 순서와 관계없이 그 키가 `CONFLICT`로 표시되고 해결자, 해결 시각, 선택한 결과, 근거 이벤트 ID, 메모를 담은 해결 기록이 있어야만 보류가 해제됩니다. 키가 보류 상태(`holdReconciliation`이 true)인 동안에는 `GET /api/drift`가 그 탐지 항목의 `RECONCILE_SETPOINT` 제안을 제외하고 노드의 `eligibleForReconciliation`을 false로 보고합니다. 트윈 시작 시 브로커가 내려가 있으면 10초마다 다시 연결을 시도하며 재연결할 때마다 구독을 갱신합니다. `ReconciliationState`(`RECONCILING`, `CLEARED`, `RECONCILING_FAILED`, 그리고 트윈이 정하는 `CONFLICT`)를 추적하여 단순한 차이 감지에 그치지 않고, "어느 거버넌스 실행(`runId`)으로 불일치가 해결되었는지"를 트윈 화면에 표시합니다.
+
+3. **거버넌스 이벤트 복구와 영속 상태 (`hermod/GovernanceRecoveryCoordinator`)**:
+   이전에는 조정 상태가 메모리에만 남아 장애, 시퀀스 누락, 보류 한도 초과, 재시작 중에 놓친 `NDATA`가 유실되었습니다. 이제 상태는 스트림 범위와 논리 키별로 SQLite(`ReconciliationRepository`)에 저장하며, 각 이벤트의 키, `eventId`, `position`, 연속 커서를 한 트랜잭션에 커밋하고 커서는 연속된 `position`에서만 전진하며 중복 `eventId`는 다시 적용하지 않고 횟수만 셉니다. 누락을 감지하면 트윈은 Hermod의 읽기 전용 H3 복구 API(`GET`, bearer 토큰, 스트림별 권한)에서 놓친 이벤트를 `position` 순으로 읽으며, HTTP 호출은 MQTT 콜백 스레드에서 실행하지 않고 `410` 응답이면 스냅샷으로 복원하며 외부 스트림은 격리합니다. 트윈은 SHA-256으로 고정한 Hermod의 R01과 H3 계약 사본을 `docs/contracts/upstream/` 아래에 보관하고, 테스트와 CI 작업이 이 핀을 확인합니다. Hermod의 `scripts/run-outbound-emit-gate.sh`는 실제 Hermod, 브로커, Postgres 환경에서 이 복구를 검증합니다.
 
 > **순환 메커니즘**: 트윈이 기준선 대비 변이를 **감지(Detect)**하고 재조정을 **제안(Propose)**하면 → 인가된 상위 엔진이 사람의 승인 하에 안전하게 **조치(Act)**하고 → 트윈이 완료 이벤트를 **관측(Observe)**하여 루프를 닫습니다.
 
