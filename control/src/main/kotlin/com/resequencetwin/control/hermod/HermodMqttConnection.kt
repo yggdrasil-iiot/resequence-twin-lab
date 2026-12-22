@@ -17,6 +17,8 @@ import java.util.concurrent.atomic.AtomicLong
  * The Paho connection of the hermod subscriber. Subscribes [topicFilter] on every connect, because a clean session
  * loses the subscription when Paho reconnects. A broker that is down at start does not leave the twin without a
  * subscriber: the first connect is retried every [retryMs] until it succeeds, and Paho reconnects after that.
+ * Paho doubles the wait between reconnect attempts up to [maxReconnectDelayMs]; QoS 0 messages published while the
+ * subscriber is away are not redelivered, so a short cap keeps that gap close to the broker's own outage.
  *
  * [onConnected] runs on Paho's callback thread after each (re)subscribe, with `reconnect` true after a lost
  * connection; like [onMessage] it must not wait for HTTP.
@@ -28,7 +30,7 @@ class HermodMqttConnection(
     private val onMessage: (topic: String, payload: ByteArray) -> Unit,
     private val onConnected: (reconnect: Boolean) -> Unit = {},
     private val retryMs: Long = 10_000,
-    private val maxReconnectDelayMs: Int = 128_000,
+    private val maxReconnectDelayMs: Int = 5_000,
 ) : AutoCloseable {
     private val log = LoggerFactory.getLogger(HermodMqttConnection::class.java)
     private val client = MqttAsyncClient(mqttUrl, clientId, MemoryPersistence())
