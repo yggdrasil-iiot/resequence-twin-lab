@@ -43,6 +43,7 @@ class HermodSubscribeConfig(
     @Value("\${hermod.subscribe.recovery.token-file:}") private val recoveryTokenFile: String,
     @Value("\${hermod.subscribe.recovery.interval-ms:60000}") private val recoveryIntervalMs: Long,
     @Value("\${hermod.subscribe.recovery.page-size:100}") private val recoveryPageSize: Int,
+    @Value("\${hermod.subscribe.reconnect-max-delay-ms:5000}") private val reconnectMaxDelayMs: Int,
 ) {
     /** The stream this twin follows: its id (none for a hermod without a stream) and its four identifiers. */
     @Bean
@@ -80,7 +81,7 @@ class HermodSubscribeConfig(
         connection = HermodMqttConnection(mqttUrl, "resequence-twin-$group-$edge", "spBv1.0/$group/+/$edge",
             onMessage = subscriber::onMessage,
             onConnected = { reconnect -> recover(if (reconnect) RecoveryReason.RECONNECT else RecoveryReason.CONNECTED) },
-            retryMs = RETRY_MS)
+            retryMs = RETRY_MS, maxReconnectDelayMs = reconnectMaxDelayMs)
         recover(RecoveryReason.STARTUP)
         if (coordinator != null && recoveryIntervalMs > 0) {
             timer.scheduleWithFixedDelay({ recover(RecoveryReason.PERIODIC) }, recoveryIntervalMs, recoveryIntervalMs, TimeUnit.MILLISECONDS)
