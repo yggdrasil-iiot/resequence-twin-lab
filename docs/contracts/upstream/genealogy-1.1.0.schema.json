@@ -1,0 +1,141 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:sindri:schema:genealogy:1.1.0",
+  "title": "sindri material event 1.1.0 (EPCIS 2.0 ObjectEvent, AggregationEvent and TransformationEvent field names)",
+  "type": "object",
+  "required": ["type", "eventID", "eventTime", "recordTime", "eventTimeZoneOffset"],
+  "properties": {
+    "type": {"enum": ["ObjectEvent", "AggregationEvent", "TransformationEvent"]},
+    "eventID": {"type": "string", "pattern": "^urn:sindri:event:[a-z0-9-]+:[0-9]{8,}$"},
+    "eventTime": {"$ref": "#/$defs/time"},
+    "recordTime": {"$ref": "#/$defs/time"},
+    "eventTimeZoneOffset": {"type": "string", "pattern": "^[+-][0-9]{2}:[0-9]{2}$"}
+  },
+  "oneOf": [
+    {
+      "properties": {
+        "type": {"const": "ObjectEvent"},
+        "action": {"const": "OBSERVE"},
+        "bizStep": {"const": "receiving"},
+        "epcList": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "pattern": "^urn:sindri:coil:[A-Za-z0-9.-]+$"}}
+      },
+      "required": ["action", "bizStep", "epcList"]
+    },
+    {
+      "properties": {
+        "type": {"const": "ObjectEvent"},
+        "action": {"const": "OBSERVE"},
+        "bizStep": {"const": "receiving"},
+        "quantityList": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 1,
+          "items": {"type": "object", "properties": {"epcClass": {"$ref": "#/$defs/paint"}}, "required": ["epcClass"], "additionalProperties": false}
+        },
+        "sindri:colour": {"$ref": "#/$defs/name"}
+      },
+      "required": ["action", "bizStep", "quantityList", "sindri:colour"]
+    },
+    {
+      "properties": {
+        "type": {"const": "ObjectEvent"},
+        "action": {"const": "OBSERVE"},
+        "bizStep": {"const": "other"},
+        "epcList": {"type": "array", "minItems": 1, "maxItems": 1, "items": {"$ref": "#/$defs/unit"}},
+        "errorDeclaration": {"$ref": "#/$defs/error"},
+        "sindri:paint": {
+          "type": "object",
+          "properties": {
+            "carrier": {"$ref": "#/$defs/skid"},
+            "batches": {"type": "array", "minItems": 1, "maxItems": 2, "uniqueItems": true, "items": {"$ref": "#/$defs/paint"}},
+            "colour": {"$ref": "#/$defs/name"},
+            "coat": {"type": "integer", "minimum": 1},
+            "repaintReason": {"$ref": "#/$defs/name"}
+          },
+          "required": ["carrier", "batches", "colour", "coat"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["action", "bizStep", "epcList", "sindri:paint"]
+    },
+    {
+      "properties": {
+        "type": {"const": "ObjectEvent"},
+        "action": {"const": "OBSERVE"},
+        "epcList": {"type": "array", "minItems": 2, "maxItems": 2, "prefixItems": [{"$ref": "#/$defs/skid"}, {"$ref": "#/$defs/unit"}]},
+        "disposition": {"const": "mismatch_instance"},
+        "errorDeclaration": {"$ref": "#/$defs/error"},
+        "sindri:identity": {
+          "type": "object",
+          "properties": {
+            "carrier": {"$ref": "#/$defs/skid"},
+            "unit": {"$ref": "#/$defs/unit"},
+            "recordedUnit": {"$ref": "#/$defs/unit"},
+            "readingRef": {"type": "string", "minLength": 1}
+          },
+          "required": ["carrier", "unit", "readingRef"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["action", "epcList", "sindri:identity"]
+    },
+    {
+      "properties": {
+        "type": {"const": "AggregationEvent"},
+        "action": {"enum": ["ADD", "DELETE"]},
+        "bizStep": {"enum": ["loading", "unloading"]},
+        "parentID": {"$ref": "#/$defs/skid"},
+        "childEPCs": {"type": "array", "minItems": 1, "maxItems": 1, "items": {"$ref": "#/$defs/unit"}},
+        "errorDeclaration": {"$ref": "#/$defs/error"}
+      },
+      "required": ["action", "bizStep", "parentID", "childEPCs"],
+      "oneOf": [
+        {"properties": {"action": {"const": "ADD"}, "bizStep": {"const": "loading"}}},
+        {"properties": {"action": {"const": "DELETE"}, "bizStep": {"const": "unloading"}}}
+      ]
+    },
+    {
+      "properties": {
+        "type": {"const": "TransformationEvent"},
+        "inputEPCList": {"$ref": "#/$defs/items"},
+        "inputQuantityList": {"$ref": "#/$defs/lots"},
+        "outputEPCList": {"$ref": "#/$defs/items"},
+        "outputQuantityList": {"$ref": "#/$defs/lots"},
+        "ilmd": {"type": "object", "properties": {"sindri:model": {"$ref": "#/$defs/name"}}, "required": ["sindri:model"], "additionalProperties": false}
+      },
+      "allOf": [
+        {"anyOf": [{"required": ["inputEPCList"]}, {"required": ["inputQuantityList"]}]},
+        {"anyOf": [{"required": ["outputEPCList"]}, {"required": ["outputQuantityList"]}]}
+      ]
+    }
+  ],
+  "unevaluatedProperties": false,
+  "$defs": {
+    "time": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$"},
+    "items": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "pattern": "^urn:sindri:(coil|panel|unit):[A-Za-z0-9.-]+$"}},
+    "lots": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "properties": {"epcClass": {"type": "string", "pattern": "^urn:sindri:lot:[A-Za-z0-9.-]+$"}, "quantity": {"type": "integer", "minimum": 1}},
+        "required": ["epcClass", "quantity"],
+        "additionalProperties": false
+      }
+    },
+    "skid": {"type": "string", "pattern": "^urn:sindri:skid:[A-Za-z0-9.-]+$"},
+    "unit": {"type": "string", "pattern": "^urn:sindri:unit:[A-Za-z0-9.-]+$"},
+    "paint": {"type": "string", "pattern": "^urn:sindri:paint:[A-Za-z0-9.-]+$"},
+    "name": {"type": "string", "pattern": "^[A-Za-z0-9.-]+$"},
+    "error": {
+      "type": "object",
+      "properties": {
+        "declarationTime": {"$ref": "#/$defs/time"},
+        "reason": {"const": "incorrect_data"},
+        "correctiveEventIDs": {"type": "array", "minItems": 1, "items": {"type": "string", "pattern": "^urn:sindri:event:[a-z0-9-]+:[0-9]{8,}$"}}
+      },
+      "required": ["declarationTime", "reason"],
+      "additionalProperties": false
+    }
+  }
+}
