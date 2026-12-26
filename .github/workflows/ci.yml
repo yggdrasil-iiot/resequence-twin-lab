@@ -46,8 +46,7 @@ jobs:
           print(f"tests={t} failures={f} errors={e} skipped={s} excluded=IngestProjectionTest,TwinStateQueryTest")
           EOF
 
-  # Offline: the scene exporter, the schematic renderer and the USD binding checker, which reads real
-  # .usda files and two Bifrost registries copied under viz/tests/fixtures.
+  # Offline: the scene exporter and the schematic renderer.
   viz:
     name: viz tests
     runs-on: ubuntu-latest
