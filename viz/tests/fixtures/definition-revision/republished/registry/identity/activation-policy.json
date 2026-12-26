@@ -1,3 +1,0 @@
-{"version":"1","default":"deny","rules":[
- {"id":"publish-line2","principal":"proposer","action":"publish","target":"mapping-publication","kind":"mapping-release","ref":"line2"},
- {"id":"approve-line2","principal":"approver","action":"approve","target":"mapping-publication","kind":"mapping-release","ref":"line2"}]}
