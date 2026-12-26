@@ -206,6 +206,8 @@ java -cp control/target/resequence-twin-control-0.0.1-SNAPSHOT.jar \
 - **출력 형식**: `buffer.jsonl`(CloudEvents 1.0 안의 EPCIS 2.0 ObjectEvent, `arriving`과 `departing`)과 `manifest.json`(입출력 SHA-256, 시각 규칙)을 생성합니다. 스키마는 `docs/contracts/buffer-1.0.0.schema.json`입니다.
 - **시각과 재현성**: 시각은 `t0 + step * taktMs + ordinal`(ms)로 계산합니다. 입력이 같으면 출력 바이트도 같습니다.
 - **레인 번호**: 트윈 모형 안의 좌표입니다. 승인된 설비 위치가 아닙니다.
+- **리프트**: 시나리오에 `lift`를 넣으면 레인 뒤에 리프트 한 대가 생깁니다. 차체는 레인을 떠난 지 `toLiftMs` 뒤에 리프트에 도착하고, `liftMs` 뒤에 리프트를 떠납니다. 두 시간의 합이 택트를 넘으면 실행을 거부하므로, 리프트에는 차체가 한 번에 한 대만 있습니다. 예제는 `docs/contracts/buffer-scenario-lift.example.json`입니다.
+- **설비 이름**: 리프트가 있는 시나리오에는 레인과 리프트의 설비 경로를 적습니다. 트윈은 이 경로를 사건의 `readPoint`에 그대로 옮기며, 승인된 설비인지는 읽는 쪽이 대조합니다. 이 출력의 스키마는 `docs/contracts/buffer-1.1.0.schema.json`이며, `lift`가 없으면 1.0.0 그대로 출력합니다.
 - **입력 검증**: 도장되지 않은 차체가 들어오거나, 도장된 차체가 빠지거나, 마지막 도장보다 먼저 들어오면 실행을 거부합니다. 이때 파일을 쓰지 않고 종료 코드 2로 끝납니다.
 
 ---

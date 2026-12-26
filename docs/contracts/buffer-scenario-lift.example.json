@@ -1,0 +1,19 @@
+{
+  "run": "example-lift",
+  "t0": "2026-11-09T00:02:00.000Z",
+  "taktMs": 180000,
+  "policy": "dynamic",
+  "lanes": [
+    {"id": "L1", "capacity": 4, "equipment": "synthetic-site:pbs:pbs-lane1"},
+    {"id": "L2", "capacity": 4, "equipment": "synthetic-site:pbs:pbs-lane2"},
+    {"id": "L3", "capacity": 4, "equipment": "synthetic-site:pbs:pbs-lane3"},
+    {"id": "L4", "capacity": 4, "equipment": "synthetic-site:pbs:pbs-lane4"}
+  ],
+  "lift": {"equipment": "synthetic-site:pbs:pbs-lift1", "toLiftMs": 15000, "liftMs": 20000},
+  "entering": [
+    {"carrier": "urn:sindri:skid:SK01", "unitId": "UNIT0000000000002"},
+    {"carrier": "urn:sindri:skid:SK02", "unitId": "UNIT0000000000001"},
+    {"carrier": "urn:sindri:skid:SK03", "unitId": "UNIT0000000000003"}
+  ],
+  "assemblyOrder": ["UNIT0000000000003", "UNIT0000000000001", "UNIT0000000000002"]
+}
