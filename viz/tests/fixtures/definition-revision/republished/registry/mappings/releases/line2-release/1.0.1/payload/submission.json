@@ -1,0 +1,80 @@
+{
+  "kind": "mapping-submission",
+  "schemaVersion": "2.9.0",
+  "id": "attribution-plc-stamped-fixture",
+  "streamId": "line2",
+  "version": "1.0.1",
+  "workspaceSha256": "8dc430afc1c620b5d2d87f8528029ef384131815b03d75a321020af7996cf425",
+  "proposalSha256": "8dc430afc1c620b5d2d87f8528029ef384131815b03d75a321020af7996cf425",
+  "baseRelease": {
+    "id": "line2-release",
+    "sha256": "2075152051daa0d926636a885bc71f1010bd48796415d2cb0da13f2623937c3d",
+    "version": "1.0.0"
+  },
+  "proposedBy": "proposer",
+  "execution": "excluded",
+  "context": {
+    "equipment": [
+      {
+        "id": "synthetic-site",
+        "label": "Synthetic site"
+      },
+      {
+        "id": "line2",
+        "label": "Line 2"
+      },
+      {
+        "id": "station1",
+        "label": "Station 1"
+      },
+      {
+        "id": "station2",
+        "label": "Station 2"
+      },
+      {
+        "id": "station3",
+        "label": "Station 3"
+      },
+      {
+        "id": "nutrunner1",
+        "label": "Nutrunner 1"
+      },
+      {
+        "id": "nutrunner2",
+        "label": "Nutrunner 2"
+      }
+    ],
+    "connections": [
+      {
+        "id": "sim-opcua-station1",
+        "label": "Bifrost OPC-UA sim",
+        "equipmentInstanceId": "station1",
+        "accessProfileRef": "s7-1500-opcua-v1"
+      },
+      {
+        "id": "sim-opcua-station2",
+        "label": "Bifrost OPC-UA sim",
+        "equipmentInstanceId": "station2",
+        "accessProfileRef": "s7-1500-opcua-v1"
+      },
+      {
+        "id": "sim-opcua-station3",
+        "label": "Bifrost OPC-UA sim",
+        "equipmentInstanceId": "station3",
+        "accessProfileRef": "s7-1500-opcua-v1"
+      },
+      {
+        "id": "sim-opcua-nutrunner1",
+        "label": "Bifrost OPC-UA sim",
+        "equipmentInstanceId": "nutrunner1",
+        "accessProfileRef": "s7-1500-opcua-v1"
+      },
+      {
+        "id": "sim-opcua-nutrunner2",
+        "label": "Bifrost OPC-UA sim",
+        "equipmentInstanceId": "nutrunner2",
+        "accessProfileRef": "s7-1500-opcua-v1"
+      }
+    ]
+  }
+}

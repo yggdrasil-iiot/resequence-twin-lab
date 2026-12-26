@@ -1,0 +1,21 @@
+{
+  "kind": "evidence-artifact",
+  "schemaVersion": "1.0.0",
+  "id": "manual-line2",
+  "version": "1.0.0",
+  "origin": "synthetic",
+  "file": {
+    "path": "data/manual-line2.txt",
+    "sha256": "aa09c2663ec167ede05f74f84e1ee72c5214a9e16a818cd503485605c62136d6",
+    "mediaType": "text/plain"
+  },
+  "capturedAt": "2026-11-06T00:00:00Z",
+  "product": null,
+  "scope": [
+    "station1",
+    "station2",
+    "station3",
+    "nutrunner1",
+    "nutrunner2"
+  ]
+}
