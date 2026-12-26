@@ -7,7 +7,7 @@ import pytest
 from pxr import Sdf, Usd, UsdGeom
 
 from viz.check_binding import EQUIPMENT, bind_equipment, main, write_scene_values
-from viz.tests.test_usd_binding import BASE, EQUIPMENT as IDS, codes, registry
+from viz.tests.test_usd_binding import BASE, EQUIPMENT as IDS, NOW, codes, registry, write_trust
 
 # The expected prim-to-equipment table lives here only: no approved document states it, so the
 # checker neither reads it nor puts it in its report.
@@ -30,7 +30,9 @@ def build(path, bindings=GOLDEN, edit=None):
 def run(tmp_path, case="revised", scene=None, **kwargs):
     scene = scene or build(tmp_path / "scene.usda", **kwargs)
     out = tmp_path / "usd-binding-report.json"
-    code = main([str(scene), "--registry", str(registry(case)), "--scope-root", "line2", "--out", str(out)])
+    trust = write_trust(tmp_path / "trust")
+    code = main([str(scene), "--registry", str(registry(case)), "--scope-root", "line2", "--out", str(out),
+                 "--head-trust", str(trust.trust_file), "--trusted-heads", str(trust.state_file)], now=NOW)
     report = json.loads(out.read_text(encoding="utf-8"))
     assert report["exitCode"] == code
     return code, report
