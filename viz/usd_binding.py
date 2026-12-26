@@ -6,39 +6,26 @@ the registry: an equipment whose semantic definitions differ is reported, the ot
 
 It reads published files only (head, release.json, payload), recomputes every SHA-256 on the way,
 and uses no Bifrost code. It takes the scene's bindings as plain values and does not open USD.
+Whether the head itself is trusted (signatures, version, expiry) is decided in bifrost_head.py; when
+it is not, no equipment is judged.
 
-Not covered here: head signatures; and two valid ids swapped between two prims, because nothing
-approved says which prim stands for which equipment.
+Not covered here: two valid ids swapped between two prims, because nothing approved says which prim
+stands for which equipment.
 """
 
 from __future__ import annotations
 
-import hashlib
-import json
-import re
 from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
+
+from .bifrost_head import (HeadError, HeadTrust, RegistryError, ReleaseRef, TrustedHead, parse_json, parse_object,
+                           pinned, read_file, trusted_head)
 
 RULE_VERSION = "1.0.0"
 REPORT_KIND = "usd-binding-report"
 
 MATCH, REFUSED, UNVERIFIABLE = 0, 1, 2
-
-_ID = re.compile(r"[a-z][a-z0-9._-]{0,127}")
-_VERSION = re.compile(r"(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){2}")
-_SHA256 = re.compile(r"[0-9a-f]{64}")
-
-
-class RegistryError(Exception):
-    """A published file is missing, altered or not what its pin says."""
-
-
-@dataclass(frozen=True)
-class ReleaseRef:
-    id: str
-    version: str
-    sha256: str
 
 
 @dataclass(frozen=True)
@@ -60,57 +47,20 @@ class Release:
     definitions: dict[str, frozenset[tuple[str, str, str]]]
 
 
-def _read(root: Path, relative: str) -> bytes:
-    parts = relative.split("/")
-    if any(p in ("", ".", "..") or "\\" in p or ":" in p for p in parts):
-        raise RegistryError(f"unsafe path {relative}")
-    try:
-        return root.joinpath(*parts).read_bytes()
-    except OSError as e:
-        raise RegistryError(f"cannot read {relative}") from e
-
-
-def _object(raw: bytes, what: str) -> dict:
-    try:
-        value = json.loads(raw)
-    except ValueError as e:
-        raise RegistryError(f"{what} is not JSON") from e
-    if not isinstance(value, dict):
-        raise RegistryError(f"{what} is not a JSON object")
-    return value
-
-
-def _pinned(raw: bytes, sha256: str, what: str) -> bytes:
-    if hashlib.sha256(raw).hexdigest() != sha256:
-        raise RegistryError(f"{what} does not hash to its pin")
-    return raw
-
-
-def read_head(registry: Path, stream_id: str) -> ReleaseRef:
-    if not _ID.fullmatch(stream_id):
-        raise RegistryError("invalid stream id")
-    head = _object(_read(registry, f"mappings/heads/{stream_id}.json"), "head")
-    try:
-        return ReleaseRef(head["id"], head["version"], head["sha256"])
-    except KeyError as e:
-        raise RegistryError(f"head has no {e.args[0]}") from e
-
-
 def read_release(registry: Path, ref: ReleaseRef, stream_id: str, hierarchy_id: str) -> Release:
     """Reads one release through its hash chain: ref -> release.json -> every file it lists."""
-    for value, pattern in ((ref.id, _ID), (ref.version, _VERSION), (ref.sha256, _SHA256)):
-        if not isinstance(value, str) or not pattern.fullmatch(value):
-            raise RegistryError("invalid release reference")
-    folder = f"mappings/releases/{ref.id}/{ref.version}"
-    release = _object(_pinned(_read(registry, f"{folder}/release.json"), ref.sha256, "release.json"), "release.json")
+    ref.validate()
+    folder = f"mappings/{ref.folder}"
+    release = parse_object(
+        pinned(read_file(registry, f"{folder}/release.json"), ref.sha256, "release.json"), "release.json")
     try:
         if (release["id"], release["version"], release["streamId"]) != (ref.id, ref.version, stream_id):
             raise RegistryError("release.json names another release or stream")
         targets, semantics, hierarchies = [], {}, []
         for entry in release["files"]:
             path = entry["path"]
-            raw = _pinned(_read(registry, f"{folder}/{path}"), entry["sha256"], path)
-            document = json.loads(raw) if path.endswith(".json") else None
+            raw = pinned(read_file(registry, f"{folder}/{path}"), entry["sha256"], path)
+            document = parse_json(raw) if path.endswith(".json") else None
             kind = document.get("kind") if isinstance(document, dict) else None
             if kind == "target-instance":
                 targets.append(document)
@@ -146,7 +96,7 @@ def _listed(definitions: frozenset[tuple[str, str, str]]) -> list[dict]:
     return [{"id": i, "version": v, "sha256": s} for i, v, s in sorted(definitions)]
 
 
-def judge(scene: SceneBinding, registry: Path, scope_root: str) -> dict:
+def judge(scene: SceneBinding, registry: Path, scope_root: str, trust: HeadTrust) -> dict:
     """Returns the report. ``exitCode``: 0 match, 1 refused, 2 not verifiable (takes precedence).
 
     ``scope_root`` comes from the caller, not from the scene: every equipment under it that has a
@@ -160,12 +110,13 @@ def judge(scene: SceneBinding, registry: Path, scope_root: str) -> dict:
         findings.append({"code": f"usd-binding.{code}", "equipmentInstanceId": equipment_id,
                          "primPaths": prims or [], "detail": detail})
 
-    def report(current: ReleaseRef | None) -> dict:
+    def report(head: TrustedHead | None) -> dict:
         code = UNVERIFIABLE if unverifiable else REFUSED if findings else MATCH
         return {
             "kind": REPORT_KIND, "ruleVersion": RULE_VERSION, "sceneSha256": scene.scene_sha256,
             "streamId": scene.stream_id, "scopeRoot": scope_root,
-            "authoredAgainst": vars(scene.authored_against), "current": vars(current) if current else None,
+            "authoredAgainst": vars(scene.authored_against), "current": vars(head.release) if head else None,
+            "head": head.report(trust.now) if head else None,
             "exitCode": code, "findings": findings, "equipment": equipment,
         }
 
@@ -174,7 +125,12 @@ def judge(scene: SceneBinding, registry: Path, scope_root: str) -> dict:
         find("rule-version", f"scene uses rule {scene.rule_version}, this checker implements {RULE_VERSION}")
         return report(None)
     try:
-        current = read_release(registry, read_head(registry, scene.stream_id), scene.stream_id, scene.hierarchy_id)
+        head = trusted_head(registry, scene.stream_id, trust)
+        current = read_release(registry, head.release, scene.stream_id, scene.hierarchy_id)
+    except HeadError as e:
+        unverifiable = True
+        find(e.rule, str(e))
+        return report(None)
     except RegistryError as e:
         unverifiable = True
         find("current-release-unreadable", str(e))
@@ -216,4 +172,4 @@ def judge(scene: SceneBinding, registry: Path, scope_root: str) -> dict:
             "equipmentInstanceId": equipment_id, "primPaths": prims, "status": status,
             "authoredDefinitions": None if before is None else _listed(before), "currentDefinitions": _listed(now),
         })
-    return report(current.ref)
+    return report(head)
