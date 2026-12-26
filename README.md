@@ -104,7 +104,7 @@
 - 본 오라클은 용량 준수 완화 모델(Capacity-Respecting Relaxation)을 채택하여 휴리스틱의 성능을 보수적으로 상한 검증하며, **오프라인 측정 전용 도구로서 실제 런타임 제어 루프는 초경량 다목적 휴리스틱이 담당**합니다 ([`solver/`](solver/), [`research/optimality-gap.md`](research/optimality-gap.md), [ADR-002](docs/adr/ADR-002-sequencing-solver.md) 참조).
 
 #### ③ 자동화 테스트 수트 검증 현황
-- **Kotlin 제어 서비스 수트**: 단위 및 회귀 테스트 **335개 실행 (333개 통과, 2건 스킵, 100% BUILD SUCCESS)** (`mvn -f control/pom.xml test -Dtest="!IngestProjectionTest,!TwinStateQueryTest"`). ※ 외부 라이브 인프라(Ditto/Kafka) 연동이 필요한 2개 통합 테스트 클래스(`IngestProjectionTest`, `TwinStateQueryTest`)를 제외한 오프라인 테스트 수트입니다(제외 없이 전체 실행 시 248개 중 2건 에러 발생).
+- **Kotlin 제어 서비스 수트**: 단위 및 회귀 테스트 **344개 실행 (342개 통과, 2건 스킵, 100% BUILD SUCCESS)** (`mvn -f control/pom.xml test -Dtest="!IngestProjectionTest,!TwinStateQueryTest"`). ※ 외부 라이브 인프라(Ditto/Kafka) 연동이 필요한 2개 통합 테스트 클래스(`IngestProjectionTest`, `TwinStateQueryTest`)를 제외한 오프라인 테스트 수트입니다(제외 없이 전체 실행 시 248개 중 2건 에러 발생).
 - **Python 보조 컴포넌트 수트**: 에이전트(49개) + 시각화(85개) + 오프라인 솔버 오라클(24개) + 시뮬레이션(85개 통과, 1건 deselect) = **총 243개 오프라인 테스트 통과** (`pytest`).
 
 ---
@@ -159,7 +159,7 @@ docker compose up -d
 
 ### 2단계: 제어 서비스 단위 및 회귀 테스트 (Kotlin / Maven)
 ```bash
-# 오프라인 단위/회귀 테스트 수트 (335개 실행: 333 통과, 2 스킵 / 외부 인프라 의존 테스트 2개 제외)
+# 오프라인 단위/회귀 테스트 수트 (344개 실행: 342 통과, 2 스킵 / 외부 인프라 의존 테스트 2개 제외)
 mvn -f control/pom.xml test -Dtest="!IngestProjectionTest,!TwinStateQueryTest"
 ```
 
@@ -188,6 +188,25 @@ curl "http://localhost:8081/api/explain/release?seed=42&afterReleases=15"
 # 특정 스텝에서의 서열 꼬임 위험도 및 안정화 권고안 예측 조회
 curl "http://localhost:8081/api/predict/scramble?seed=42&afterReleases=15"
 ```
+
+### 5단계: MES 계보로 버퍼 실행 (`BufferRun`)
+
+`BufferRun`은 작은 MES인 Sindri가 발행한 `genealogy.jsonl`과 시나리오 파일을 읽습니다. 도장이 끝난 차체를 PBS에 넣고 불출한 기록을 파일로 남깁니다. 시뮬레이션 엔진과 정책은 벤치마크와 같은 `PbsSimRunner`와 `DynamicSequencingPolicy`를 씁니다.
+
+차종과 색은 계보에서 읽습니다. 어느 스키드에 어느 차체가 실렸는지는 시나리오에서만 읽으며, 계보의 적재 기록은 쓰지 않습니다. 트윈이 현장 역할을 맡으므로 읽는 쪽에서 MES 기록과 현장을 대조할 수 있습니다. 예제 시나리오는 Sindri의 `examples/paint.jsonl`에서 내보낸 계보와 맞으며, 1번과 2번 차체의 스키드가 뒤바뀐 상태입니다.
+
+```bash
+mvn -f control/pom.xml package -DskipTests
+java -cp control/target/resequence-twin-control-0.0.1-SNAPSHOT.jar \
+  -Dloader.main=com.resequencetwin.control.buffer.BufferRunKt \
+  org.springframework.boot.loader.launch.PropertiesLauncher \
+  genealogy.jsonl docs/contracts/buffer-scenario.example.json out
+```
+
+- **출력 형식**: `buffer.jsonl`(CloudEvents 1.0 안의 EPCIS 2.0 ObjectEvent, `arriving`과 `departing`)과 `manifest.json`(입출력 SHA-256, 시각 규칙)을 생성합니다. 스키마는 `docs/contracts/buffer-1.0.0.schema.json`입니다.
+- **시각과 재현성**: 시각은 `t0 + step * taktMs + ordinal`(ms)로 계산합니다. 입력이 같으면 출력 바이트도 같습니다.
+- **레인 번호**: 트윈 모형 안의 좌표입니다. 승인된 설비 위치가 아닙니다.
+- **입력 검증**: 도장되지 않은 차체가 들어오거나, 도장된 차체가 빠지거나, 마지막 도장보다 먼저 들어오면 실행을 거부합니다. 이때 파일을 쓰지 않고 종료 코드 2로 끝납니다.
 
 ---
 

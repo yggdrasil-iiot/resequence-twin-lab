@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:resequence-twin:schema:buffer:1.0.0",
+  "title": "resequence-twin buffer crossing 1.0.0 (EPCIS 2.0 ObjectEvent field names)",
+  "description": "A skid and the body seen on it, going into a buffer lane or out of the buffer. twin:buffer is a coordinate inside the twin's model, not an approved equipment location.",
+  "type": "object",
+  "properties": {
+    "type": {"const": "ObjectEvent"},
+    "eventID": {"type": "string", "pattern": "^urn:resequence-twin:event:[a-z0-9-]+:[0-9]{8,}$"},
+    "eventTime": {"$ref": "#/$defs/time"},
+    "recordTime": {"$ref": "#/$defs/time"},
+    "eventTimeZoneOffset": {"const": "+00:00"},
+    "action": {"const": "OBSERVE"},
+    "bizStep": {"enum": ["arriving", "departing"]},
+    "epcList": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "prefixItems": [
+        {"type": "string", "pattern": "^urn:sindri:skid:[A-Za-z0-9.-]+$"},
+        {"type": "string", "pattern": "^urn:sindri:unit:[A-Za-z0-9.-]+$"}
+      ]
+    },
+    "twin:buffer": {
+      "type": "object",
+      "properties": {
+        "lane": {"type": "string", "minLength": 1},
+        "step": {"type": "integer", "minimum": 0},
+        "ordinal": {"type": "integer", "minimum": 0}
+      },
+      "required": ["lane", "step", "ordinal"],
+      "additionalProperties": false
+    }
+  },
+  "required": ["type", "eventID", "eventTime", "recordTime", "eventTimeZoneOffset", "action", "bizStep", "epcList", "twin:buffer"],
+  "additionalProperties": false,
+  "$defs": {
+    "time": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$"}
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "run": "example",
+  "t0": "2026-11-09T00:02:00.000Z",
+  "taktMs": 180000,
+  "policy": "dynamic",
+  "lanes": [{"id": "L1", "capacity": 10}, {"id": "L2", "capacity": 10}, {"id": "L3", "capacity": 10}],
+  "entering": [
+    {"carrier": "urn:sindri:skid:SK01", "unitId": "UNIT0000000000002"},
+    {"carrier": "urn:sindri:skid:SK02", "unitId": "UNIT0000000000001"},
+    {"carrier": "urn:sindri:skid:SK03", "unitId": "UNIT0000000000003"}
+  ],
+  "assemblyOrder": ["UNIT0000000000003", "UNIT0000000000001", "UNIT0000000000002"]
+}
