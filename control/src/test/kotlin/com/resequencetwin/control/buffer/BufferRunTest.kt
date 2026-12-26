@@ -141,6 +141,65 @@ class BufferRunTest {
         assertThat(schema.validate((events[0]["data"].deepCopy<JsonNode>() as com.fasterxml.jackson.databind.node.ObjectNode).put("readPoint", "x"))).isNotEmpty
     }
 
+    private fun withLift(toLiftMs: Int = 15000, liftMs: Int = 20000, change: MutableMap<String, Any>.() -> Unit = {}) = scenario {
+        this["lanes"] = (1..4).map { mapOf("id" to "L$it", "capacity" to 4, "equipment" to "site:pbs:lane$it") }
+        this["lift"] = mapOf("equipment" to "site:pbs:lift1", "toLiftMs" to toLiftMs, "liftMs" to liftMs)
+        change()
+    }
+
+    @Test
+    fun `every body leaves its lane, comes to the lift and leaves it, one at a time`(@TempDir dir: Path) {
+        val genealogy = Files.writeString(dir.resolve("genealogy.jsonl"), lines(painted))
+        val input = Files.writeString(dir.resolve("scenario.json"), withLift())
+        for (n in listOf("a", "b")) assertThat(BufferRun.run(genealogy, input, dir.resolve(n))).isEqualTo(32)
+        val bytes = Files.readString(dir.resolve("a/${BufferRun.EVENTS}"))
+        assertThat(bytes).isEqualTo(Files.readString(dir.resolve("b/${BufferRun.EVENTS}")))
+        val events = bytes.trim().lines().map { json.readTree(it) }
+        val schema = schema("docs/contracts/buffer-1.1.0.schema.json")
+        for (e in events) {
+            assertThat(schema.validate(e["data"])).isEmpty()
+            assertThat(e["dataschema"].asText()).isEqualTo("urn:resequence-twin:schema:buffer:1.1.0")
+            assertThat(e["type"].asText()).isEqualTo("resequence-twin.${if (e["data"].has("twin:buffer")) "buffer" else "lift"}.recorded")
+        }
+        assertThat(events.map { it["time"].asText() }).isSorted.doesNotHaveDuplicates()
+        for (u in units) {
+            val own = events.map { it["data"] }.filter { it["epcList"][1].asText().endsWith(u) }
+            assertThat(own.map { it["bizStep"].asText() }).containsExactly("arriving", "departing", "arriving", "departing")
+            val lane = own[0]["readPoint"]["id"].asText()
+            assertThat(own.map { it["readPoint"]["id"].asText() }).containsExactly(lane, lane, "site:pbs:lift1", "site:pbs:lift1")
+            assertThat(lane).isEqualTo("site:pbs:lane" + own[0]["twin:buffer"]["lane"].asText().drop(1))
+            val at = own.map { java.time.Instant.parse(it["eventTime"].asText()).toEpochMilli() }
+            assertThat(listOf(at[2] - at[1], at[3] - at[2])).containsExactly(15000L, 20000L)
+        }
+        var on = 0
+        for (e in events.map { it["data"] }.filter { !it.has("twin:buffer") }) {
+            on += if (e["bizStep"].asText() == "arriving") 1 else -1
+            assertThat(on).isBetween(0, 1)
+        }
+    }
+
+    @Test
+    fun `a lift does not change what the buffer does`() {
+        fun lanes(text: String) = BufferRun.scenario(text).let { BufferRun.crossings(it, BufferRun.painted(lines(painted))) }
+        val without = scenario { this["lanes"] = (1..4).map { mapOf("id" to "L$it", "capacity" to 4) } }
+        assertThat(lanes(withLift())).isEqualTo(lanes(without))
+    }
+
+    @Test
+    fun `a lift that does not fit is refused`() {
+        fun refused(why: String, text: String) = assertThatThrownBy {
+            val s = BufferRun.scenario(text)
+            BufferRun.lifted(s, BufferRun.crossings(s, BufferRun.painted(lines(painted))))
+        }.isInstanceOf(BadInput::class.java).hasMessageContaining(why)
+        refused("more than a takt leaves", withLift(100000, 80000))
+        refused("toLiftMs is more than", withLift(16, 20000))
+        refused("liftMs more than 0", withLift(15000, 0))
+        refused("same equipment", withLift { this["lift"] = mapOf("equipment" to "site:pbs:lane1", "toLiftMs" to 15000, "liftMs" to 20000) })
+        refused("not an equipment path", withLift { this["lanes"] = (1..4).map { mapOf("id" to "L$it", "capacity" to 4) } })
+        refused("there is no lift", withLift { remove("lift") })
+        refused("a lift has", withLift { this["lift"] = mapOf("equipment" to "site:pbs:lift1") })
+    }
+
     @Test
     fun `the genealogy of these tests has the shape of the pinned contract`() {
         val schema = schema("docs/contracts/upstream/genealogy-1.1.0.schema.json")

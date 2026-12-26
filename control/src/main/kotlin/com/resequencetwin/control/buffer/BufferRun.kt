@@ -26,6 +26,12 @@ data class PaintedBody(val unitId: String, val model: String, val colour: String
 /** A skid and the body that is really on it. This comes from the scenario, never from the MES. */
 data class Entering(val carrier: String, val unitId: String)
 
+/**
+ * The lift that takes one body at a time from the lanes to the line, and the approved equipment the lanes stand for.
+ * The scenario names the equipment; the twin copies the names and does not judge them.
+ */
+data class LiftSpec(val equipment: String, val toLiftMs: Long, val liftMs: Long, val lanes: Map<String, String>)
+
 data class Scenario(
     val run: String,
     val t0: Instant,
@@ -33,11 +39,15 @@ data class Scenario(
     val policy: String,
     val lanes: List<PbsSimRunner.LaneSpec>,
     val entering: List<Entering>,
-    val assemblyOrder: List<String>
+    val assemblyOrder: List<String>,
+    val lift: LiftSpec? = null
 )
 
 /** A skid with its body went into a lane, or out of the buffer. */
 data class Crossing(val out: Boolean, val time: Instant, val step: Int, val ordinal: Int, val lane: String, val on: Entering)
+
+/** A skid with its body came to the lift, or left it for the line. */
+data class Lifted(val out: Boolean, val time: Instant, val on: Entering)
 
 /**
  * Runs painted bodies through the buffer and publishes what crossed its edges.
@@ -45,14 +55,18 @@ data class Crossing(val out: Boolean, val time: Instant, val step: Int, val ordi
  * Models and colours come from the MES genealogy file. Which body is on which skid comes from the scenario:
  * the twin stands for the shop floor here, so it does not read the MES's own loads. A reader can then compare
  * the two. Time follows from the step: `t0 + step * taktMs + ordinal` ms, the ordinal counting the crossings of a step.
+ * With a lift, a body reaches it `toLiftMs` after it left its lane and leaves it `liftMs` later. Both fit in one takt,
+ * so the lift is empty when the next body comes and the buffer runs as it does without one.
  */
 object BufferRun {
     const val SCHEMA = "urn:resequence-twin:schema:buffer:1.0.0"
+    const val SCHEMA_WITH_LIFT = "urn:resequence-twin:schema:buffer:1.1.0"
     const val EVENTS = "buffer.jsonl"
     const val MANIFEST = "manifest.json"
     private const val UNIT = "urn:sindri:unit:"
     private val SKID = Regex("urn:sindri:skid:[A-Za-z0-9.-]+")
     private val RUN = Regex("[a-z0-9-]+")
+    private val EQUIPMENT = Regex("[A-Za-z0-9._-]+(:[A-Za-z0-9._-]+)*")
     private val STAMP: DateTimeFormatter = DateTimeFormatterBuilder().appendInstant(3).toFormatter()
     private val JSON = ObjectMapper()
 
@@ -82,7 +96,7 @@ object BufferRun {
     fun scenario(text: String): Scenario {
         val s: JsonNode = JSON.readTree(text)
         val fields = setOf("run", "t0", "taktMs", "policy", "lanes", "entering", "assemblyOrder")
-        need(s.isObject && s.fieldNames().asSequence().toSet() == fields) { "a scenario has exactly the fields ${fields.sorted()}" }
+        need(s.isObject && s.fieldNames().asSequence().toSet() - "lift" == fields) { "a scenario has exactly the fields ${fields.sorted()}, and lift if there is one" }
         need(RUN.matches(s["run"].asText())) { "run is lower-case letters, digits and hyphens" }
         need(s["taktMs"].isIntegralNumber) { "taktMs is a whole number" }
         return Scenario(
@@ -92,8 +106,25 @@ object BufferRun {
             policy = s["policy"].asText(),
             lanes = s["lanes"].map { PbsSimRunner.LaneSpec(it.path("id").asText(), it.path("capacity").asInt()) },
             entering = s["entering"].map { Entering(it.path("carrier").asText(), it.path("unitId").asText()) },
-            assemblyOrder = s["assemblyOrder"].map { it.asText() }
+            assemblyOrder = s["assemblyOrder"].map { it.asText() },
+            lift = lift(s)
         )
+    }
+
+    /** Lanes name their equipment when there is a lift, and only then. */
+    private fun lift(s: JsonNode): LiftSpec? {
+        val lanes = s["lanes"].associate { it.path("id").asText() to it.path("equipment").asText("") }
+        val lift = s["lift"]
+        if (lift == null) {
+            need(s["lanes"].none { it.has("equipment") }) { "lanes name equipment but there is no lift" }
+            return null
+        }
+        need(lift.isObject && lift.fieldNames().asSequence().toSet() == setOf("equipment", "toLiftMs", "liftMs")) { "a lift has equipment, toLiftMs and liftMs" }
+        need(lift["toLiftMs"].isIntegralNumber && lift["liftMs"].isIntegralNumber) { "toLiftMs and liftMs are whole numbers" }
+        val names = lanes.values + lift["equipment"].asText()
+        names.forEach { need(EQUIPMENT.matches(it)) { "'$it' is not an equipment path" } }
+        need(names.toSet().size == names.size) { "two places name the same equipment" }
+        return LiftSpec(lift["equipment"].asText(), lift["toLiftMs"].asLong(), lift["liftMs"].asLong(), lanes)
     }
 
     /** Remembers the lane of every body, in the order the bodies went in. */
@@ -141,19 +172,42 @@ object BufferRun {
         return found
     }
 
-    /** CloudEvents 1.0 around EPCIS 2.0 ObjectEvents, one per line. The same input gives the same bytes. */
-    fun events(run: String, crossings: List<Crossing>): String = crossings.withIndex().joinToString("") { (i, c) ->
-        val id = "%08d".format(i + 1)
-        val time = STAMP.format(c.time)
-        JSON.writeValueAsString(linkedMapOf(
-            "specversion" to "1.0", "id" to id, "source" to "urn:resequence-twin:$run", "type" to "resequence-twin.buffer.recorded",
-            "time" to time, "dataschema" to SCHEMA, "datacontenttype" to "application/json",
-            "data" to linkedMapOf(
+    fun lifted(scenario: Scenario, crossings: List<Crossing>): List<Lifted> {
+        val lift = scenario.lift ?: return emptyList()
+        val edge = 2L * scenario.entering.size  // the crossings of a step lie within so many milliseconds
+        need(lift.toLiftMs > edge && lift.liftMs > 0) { "toLiftMs is more than $edge and liftMs more than 0" }
+        need(lift.toLiftMs + lift.liftMs + edge < scenario.taktMs) { "the lift needs ${lift.toLiftMs + lift.liftMs} ms for a body, more than a takt leaves" }
+        return crossings.filter { it.out }.flatMap {
+            val there = it.time.plusMillis(lift.toLiftMs)
+            listOf(Lifted(false, there, it.on), Lifted(true, there.plusMillis(lift.liftMs), it.on))
+        }
+    }
+
+    /**
+     * CloudEvents 1.0 around EPCIS 2.0 ObjectEvents, one per line. The same input gives the same bytes.
+     * With a lift every event names its equipment, and an arrival also says that the body is there from then on.
+     */
+    fun events(run: String, crossings: List<Crossing>, lift: LiftSpec? = null, lifted: List<Lifted> = emptyList()): String {
+        class Line(val time: Instant, val type: String, val out: Boolean, val on: Entering, val place: String?, val lane: Crossing?)
+        val lines = crossings.map { Line(it.time, "buffer", it.out, it.on, lift?.lanes?.getValue(it.lane), it) } +
+            lifted.map { Line(it.time, "lift", it.out, it.on, lift!!.equipment, null) }
+        return lines.sortedBy { it.time }.withIndex().joinToString("") { (i, c) ->
+            val id = "%08d".format(i + 1)
+            val time = STAMP.format(c.time)
+            val data = linkedMapOf<String, Any>(
                 "type" to "ObjectEvent", "eventID" to "urn:resequence-twin:event:$run:$id", "eventTime" to time, "recordTime" to time,
                 "eventTimeZoneOffset" to "+00:00", "action" to "OBSERVE", "bizStep" to if (c.out) "departing" else "arriving",
-                "epcList" to listOf(c.on.carrier, UNIT + c.on.unitId),
-                "twin:buffer" to linkedMapOf("lane" to c.lane, "step" to c.step, "ordinal" to c.ordinal)
-            ))) + "\n"
+                "epcList" to listOf(c.on.carrier, UNIT + c.on.unitId))
+            if (c.place != null) {
+                data["readPoint"] = mapOf("id" to c.place)
+                if (!c.out) data["bizLocation"] = mapOf("id" to c.place)
+            }
+            if (c.lane != null) data["twin:buffer"] = linkedMapOf("lane" to c.lane.lane, "step" to c.lane.step, "ordinal" to c.lane.ordinal)
+            JSON.writeValueAsString(linkedMapOf(
+                "specversion" to "1.0", "id" to id, "source" to "urn:resequence-twin:$run", "type" to "resequence-twin.${c.type}.recorded",
+                "time" to time, "dataschema" to if (lift == null) SCHEMA else SCHEMA_WITH_LIFT, "datacontenttype" to "application/json",
+                "data" to data)) + "\n"
+        }
     }
 
     private fun sha256(bytes: ByteArray): String =
@@ -164,16 +218,19 @@ object BufferRun {
         val input = Files.readAllBytes(scenarioFile)
         val scenario = scenario(String(input))
         val crossings = crossings(scenario, painted(String(genealogy)))
-        val events = events(scenario.run, crossings).toByteArray()
+        val lift = scenario.lift
+        val lifted = lifted(scenario, crossings)
+        val events = events(scenario.run, crossings, lift, lifted).toByteArray()
+        val time = linkedMapOf<String, Any>("t0" to STAMP.format(scenario.t0), "taktMs" to scenario.taktMs, "rule" to "t0 + step * taktMs + ordinal")
+        if (lift != null) time += linkedMapOf("toLiftMs" to lift.toLiftMs, "liftMs" to lift.liftMs, "liftRule" to "lane departure + toLiftMs, then + liftMs")
         val manifest = JSON.writeValueAsString(linkedMapOf(
-            "dataschema" to SCHEMA, "run" to scenario.run,
-            "time" to linkedMapOf("t0" to STAMP.format(scenario.t0), "taktMs" to scenario.taktMs, "rule" to "t0 + step * taktMs + ordinal"),
+            "dataschema" to if (lift == null) SCHEMA else SCHEMA_WITH_LIFT, "run" to scenario.run, "time" to time,
             "inputs" to linkedMapOf("genealogy" to sha256(genealogy), "scenario" to sha256(input)),
-            "files" to linkedMapOf(EVENTS to linkedMapOf("sha256" to sha256(events), "events" to crossings.size)))) + "\n"
+            "files" to linkedMapOf(EVENTS to linkedMapOf("sha256" to sha256(events), "events" to crossings.size + lifted.size)))) + "\n"
         Files.createDirectories(folder)
         Files.write(folder.resolve(EVENTS), events)
         Files.write(folder.resolve(MANIFEST), manifest.toByteArray())
-        return crossings.size
+        return crossings.size + lifted.size
     }
 }
 
@@ -184,7 +241,7 @@ fun main(args: Array<String>) {
         exitProcess(2)
     }
     try {
-        println("${BufferRun.run(Path.of(args[0]), Path.of(args[1]), Path.of(args[2]))} crossings written to ${args[2]}")
+        println("${BufferRun.run(Path.of(args[0]), Path.of(args[1]), Path.of(args[2]))} events written to ${args[2]}")
     } catch (e: Exception) {
         if (e !is BadInput && e !is IllegalArgumentException && e !is java.io.IOException) throw e
         System.err.println("refused: ${e.message}")
