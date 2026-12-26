@@ -1,6 +1,6 @@
 {
   "kind": "definition-revision-fixtures",
-  "bifrostCommit": "fc9dfed6c7d101eacb9c9c6d45703f124a35cb39",
+  "bifrostCommit": "5437355a63bfd5012e4d7a847137fed1d9d673aa",
   "streamId": "line2",
   "cases": {
     "base": {

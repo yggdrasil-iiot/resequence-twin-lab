@@ -54,6 +54,20 @@ RESEQUENCE_TWIN_CONTROL_URL=http://localhost:8081 python -m viz.compare --seed 4
 - 두 개의 궤적 JSON(정적 정책, 동적 정책)을 입력받아 단일 GIF 상하 패널로 렌더링합니다.
 - 시간 축이 완벽히 동기화되어 있으며, 각 패널의 실시간 색상 변경 KPI 카운터를 통해 알고리즘 성능 차이를 명확하게 비교합니다.
 
+### ④ USD 결속 검사기 (`viz/check_binding.py`)
+
+이 검사기는 `.usda` 장면이 작성 당시 기준으로 삼은 Bifrost 승인 릴리스와 레지스트리의 현재 릴리스를 비교합니다. 비교 결과 연결된 의미 정의가 바뀐 설비만 불일치로 보고합니다. 장면에서 설비 프림에는 `yggdrasil:equipmentInstanceId` 속성 하나를 적고, 기본 프림에는 규칙 버전, 스트림, 설비 계층과 작성 기준 릴리스의 `id`, `version`, `sha256`을 적습니다.
+
+검사 시 Bifrost 코드는 쓰지 않고 발행된 파일만 읽어 SHA-256을 다시 계산합니다. 입력으로는 서브레이어, 참조, 페이로드, 변형이 없는 단일 `.usda` 파일만 받습니다. 식별자의 누락, 중복, 미등록도 함께 보고하며, 필수 설비 목록은 장면이 아니라 현재 릴리스와 `--scope-root` 인자에서 뽑습니다.
+
+검사 결과는 `usd-binding-report.json`에 씁니다. 종료 코드는 일치할 때 `0`, 불일치할 때 `1`, 확인할 수 없을 때 `2`를 반환합니다.
+
+```bash
+python -m viz.check_binding scene.usda --registry REGISTRY --scope-root line2 --out usd-binding-report.json
+```
+
+적용 범위에는 몇 가지 제한이 있습니다. 유효한 두 식별자를 맞바꾼 장면은 통과합니다. 프림과 설비의 대응을 승인한 문서가 아직 없기 때문입니다. 또한 릴리스 서명은 검증하지 않으며, `viz/export.py`가 만드는 PBS 장면에는 아직 이 속성이 없습니다.
+
 ---
 
 ## 3. 설치 및 실행 가이드
@@ -84,7 +98,7 @@ python -m viz.render --seed 42 --bodies 100 --policy dynamic --out pbs_twin.gif 
    ```bash
    usdview pbs_twin.usda
    ```
-   `usd-core`에 포함되어 있으며 Space 키를 눌러 애니메이션을 재생할 수 있습니다.
+   `usd-core` 패키지에는 usdview가 들어 있지 않으므로 따로 설치해야 합니다. Space 키를 눌러 애니메이션을 재생할 수 있습니다.
 2. **Blender**:
    `File > Import > Universal Scene Description (.usd)` 메뉴를 통해 로드.
 3. **NVIDIA Omniverse**:
@@ -95,7 +109,7 @@ python -m viz.render --seed 42 --bodies 100 --policy dynamic --out pbs_twin.gif 
 cd viz
 python -m pytest -q
 ```
-모든 테스트는 디스플레이가 필요 없는 무헤드 환경에서 동작하며 85개 테스트가 전수 통과합니다.
+모든 테스트는 디스플레이가 필요 없는 무헤드 환경에서 동작하며 128개 테스트가 전수 통과합니다.
 
 ---
 
