@@ -159,6 +159,22 @@ class HermodGovernanceSubscriberTest {
         assertEquals(2, rebirths)
     }
 
+    @Test fun `each subscription ends the followed session and requests a rebirth, whatever the interval`() {
+        val seen = mutableListOf<String>()
+        var rebirths = 0
+        val sub = HermodGovernanceSubscriber(binding, requestRebirth = { rebirths++ }, now = { 0L }) { ev -> seen += ev.runId }
+        sub.onSubscribed()
+        assertEquals(1, rebirths)
+        sub.onMessage(nbirthTopic(), nbirthBytes(bdSeq = 1L))
+        sub.onSubscribed()                                     // reconnected: the NBIRTH in between may be lost
+        assertEquals(2, rebirths)
+        sub.onMessage(ndataTopic(), ndataBytes("CONFIRMED", "wf-1", 1L, "k", 1.0, seq = 1L))
+        assertEquals(emptyList(), seen)
+        sub.onMessage(nbirthTopic(), nbirthBytes(bdSeq = 2L))
+        assertEquals(listOf("wf-1"), seen)
+        assertEquals(0L, sub.gaps)
+    }
+
     @Test fun `a sequence gap in a live session is counted and the NDATA still applied`() {
         val seen = mutableListOf<Pair<String, ReconciliationAnnotation>>()
         var rebirths = 0

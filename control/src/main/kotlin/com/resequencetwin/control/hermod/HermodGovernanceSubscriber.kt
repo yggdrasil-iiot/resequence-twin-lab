@@ -11,7 +11,8 @@ import org.slf4j.LoggerFactory
  * session's `bdSeq` ends the session; an NDEATH from an older session is ignored. NDATA that arrives
  * with no live session is held (up to [MAX_HELD], oldest dropped first) and applied after the next
  * NBIRTH, and asks hermod for that birth through [requestRebirth] (`Node Control/Rebirth`), at most
- * once per [rebirthIntervalMs]. Holding matters after a broker restart: hermod resends the events it
+ * once per [rebirthIntervalMs]. [onSubscribed] asks for it too: an NBIRTH is not retained, so one published
+ * before the broker accepted this subscription is never delivered here. Holding matters after a broker restart: hermod resends the events it
  * could not deliver, and they can reach the twin before the NBIRTH it re-subscribed too late to see. When more
  * than [MAX_HELD] are held the oldest is dropped, and a rebirth and a recovery pass are requested. A sequence gap
  * inside a live session is logged, a recovery pass is requested, and the NDATA still applied: every hermod NDATA
@@ -101,6 +102,18 @@ class HermodGovernanceSubscriber(
             // mirroring hermod's SparkplugEdgeSession.onNcmd.
             log.warn("dropping bad hermod governance message on {}: {}", topic, e.toString())
         }
+    }
+
+    /**
+     * The broker accepted the subscription, for the first time or after a lost connection. What was published before
+     * is gone, so no session is followed until the next NBIRTH, and one is requested at once. If hermod is not
+     * connected yet the request reaches nobody, and its own NBIRTH then arrives on this subscription.
+     */
+    @Synchronized
+    fun onSubscribed() {
+        birthSeen = false
+        lastRebirthAt = null
+        maybeRequestRebirth()
     }
 
     private fun bdSeqOf(p: org.eclipse.tahu.message.model.SparkplugBPayload): Long? =

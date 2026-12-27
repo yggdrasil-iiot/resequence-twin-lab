@@ -64,6 +64,30 @@ class HermodReconnectTest {
         c.close()
     }
 
+    @Test fun `a twin that subscribes after hermod's NBIRTH asks for another and follows the session`() {
+        val h = FakeHermod("line-1", "HermodA")
+        val broker = broker()
+        closers += { broker.stopServer() }
+        // hermod is up first: it answers a rebirth request and has already published its NBIRTH to nobody.
+        val hermod = MqttClient(url, "fake-hermod", MemoryPersistence())
+        closers += { hermod.disconnect(); hermod.close() }
+        val worker = Executors.newSingleThreadExecutor().also { j -> closers += { j.shutdownNow() } }
+        hermod.connect(MqttConnectOptions().apply { isCleanSession = true })
+        val ncmd = "spBv1.0/${h.group}/NCMD/${h.edge}"
+        hermod.subscribe(ncmd, 1) { _, _ -> worker.execute { hermod.publish(h.nbirthTopic, h.nbirth(1), 0, false) } }
+        hermod.publish(h.nbirthTopic, h.nbirth(1), 0, false)
+
+        val births = AtomicInteger()
+        lateinit var connection: HermodMqttConnection
+        val subscriber = HermodGovernanceSubscriber(h.binding, requestRebirth = { connection.publish(ncmd, ByteArray(1)) }) { }
+        connection = HermodMqttConnection(url, "resequence-twin-test", "spBv1.0/${h.group}/+/${h.edge}",
+            onMessage = { t, p -> if ("/NBIRTH/" in t) births.incrementAndGet(); subscriber.onMessage(t, p) },
+            onSubscribed = subscriber::onSubscribed, retryMs = 200, maxReconnectDelayMs = 500)
+        closers += { connection.close() }
+        connection.start()
+        await("the NBIRTH the twin asked for", 5_000) { births.get() == 1 }
+    }
+
     @Test fun `T3-03 start without a broker, connect, lose the broker, reconnect and resubscribe, applying no event twice`() {
         val h = FakeHermod("line-1", "HermodA")
         val e1 = h.add("CONFIRMED", 1, "k" to 1.0)
