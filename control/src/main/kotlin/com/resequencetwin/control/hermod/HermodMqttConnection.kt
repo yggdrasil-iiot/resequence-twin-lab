@@ -48,6 +48,7 @@ class HermodMqttConnection(
         isCleanSession = true
         isAutomaticReconnect = true    // takes over once the first connect succeeded
         maxReconnectDelay = maxReconnectDelayMs
+        LateHangUpSockets.use(this, mqttUrl)
     }
 
     fun start() {
