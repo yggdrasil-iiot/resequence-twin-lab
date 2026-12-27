@@ -63,7 +63,7 @@ class HermodSubscribeConfig(
     /**
      * Live subscriber, wired only when `hermod.subscribe.enabled=true`. Subscribes the whole node namespace
      * `spBv1.0/{group}/+/{edge}` (NBIRTH + NDATA + …) and hands each message to the host. The client publishes one
-     * thing, hermod's `Node Control/Rebirth` NCMD, when NDATA arrives with no live session; it never writes to the
+     * thing, hermod's `Node Control/Rebirth` NCMD, when it has subscribed and when NDATA arrives with no live session; it never writes to the
      * field. Recovery runs on its own thread; the MQTT callback only queues it.
      */
     @Bean(destroyMethod = "close")
@@ -81,7 +81,7 @@ class HermodSubscribeConfig(
         connection = HermodMqttConnection(mqttUrl, "resequence-twin-$group-$edge", "spBv1.0/$group/+/$edge",
             onMessage = subscriber::onMessage,
             onConnected = { reconnect -> recover(if (reconnect) RecoveryReason.RECONNECT else RecoveryReason.CONNECTED) },
-            retryMs = RETRY_MS, maxReconnectDelayMs = reconnectMaxDelayMs)
+            onSubscribed = subscriber::onSubscribed, retryMs = RETRY_MS, maxReconnectDelayMs = reconnectMaxDelayMs)
         recover(RecoveryReason.STARTUP)
         if (coordinator != null && recoveryIntervalMs > 0) {
             timer.scheduleWithFixedDelay({ recover(RecoveryReason.PERIODIC) }, recoveryIntervalMs, recoveryIntervalMs, TimeUnit.MILLISECONDS)

@@ -21,7 +21,8 @@ import java.util.concurrent.atomic.AtomicLong
  * subscriber is away are not redelivered, so a short cap keeps that gap close to the broker's own outage.
  *
  * [onConnected] runs on Paho's callback thread after each (re)subscribe, with `reconnect` true after a lost
- * connection; like [onMessage] it must not wait for HTTP.
+ * connection. [onSubscribed] runs there too, once the broker has acknowledged the subscription. Like [onMessage]
+ * they must not wait for HTTP.
  */
 class HermodMqttConnection(
     private val mqttUrl: String,
@@ -29,6 +30,7 @@ class HermodMqttConnection(
     private val topicFilter: String,
     private val onMessage: (topic: String, payload: ByteArray) -> Unit,
     private val onConnected: (reconnect: Boolean) -> Unit = {},
+    private val onSubscribed: () -> Unit = {},
     private val retryMs: Long = 10_000,
     private val maxReconnectDelayMs: Int = 5_000,
 ) : AutoCloseable {
@@ -56,6 +58,7 @@ class HermodMqttConnection(
                         override fun onSuccess(token: IMqttToken?) {
                             subscriptions.incrementAndGet()
                             log.info("hermod governance subscriber {} to {} on {}", if (reconnect) "reconnected" else "connected", serverURI, topicFilter)
+                            try { onSubscribed() } catch (e: Exception) { log.warn("hermod onSubscribed failed: {}", e.toString()) }
                         }
                         override fun onFailure(token: IMqttToken?, e: Throwable?) {
                             log.warn("hermod governance subscribe to {} refused: {}", topicFilter, e?.toString())
