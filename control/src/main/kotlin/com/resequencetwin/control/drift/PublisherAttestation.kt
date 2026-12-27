@@ -137,7 +137,7 @@ object PublisherAttestation {
  */
 internal object PublishPolicy {
     private val mapper = jacksonObjectMapper()
-    private val ACTIONS = setOf("activate", "approve", "break_glass_approve", "publish", "propose_command", "approve_command")
+    private val ACTIONS = setOf("activate", "approve", "break_glass_approve", "publish", "propose_command", "approve_command", "attest_work_order")
 
     fun grants(registryDir: File, principal: String, target: String, kind: String, ref: String): Boolean {
         val f = registryDir.resolve("identity").resolve("activation-policy.json")
