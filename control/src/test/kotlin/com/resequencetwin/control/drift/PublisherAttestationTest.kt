@@ -148,6 +148,17 @@ class PublisherAttestationTest {
         assertTrue(refusal().contains("payloadType"))
     }
 
+    /** One registry holds the grants of every role, so the rules of the others must not stop this reader. */
+    @Test fun `grants of the other roles do not refuse the policy`() {
+        publishSigned()
+        val others = listOf("activate", "approve", "break_glass_approve", "propose_command", "approve_command", "attest_work_order")
+            .joinToString("") { """{"id":"$it","principal":"holder-of-$it","action":"$it"},""" }
+        policy(others + publishRule)
+        assertEquals(SetpointAttestationState.SIGNED, check().state)
+        policy(others.replace("attest_work_order", "attest_anything") + publishRule)
+        assertTrue(refusal().contains("known action"))
+    }
+
     @Test fun `a signature by another registered principal does not count`() {
         publishSigned()
         val mallory = KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
