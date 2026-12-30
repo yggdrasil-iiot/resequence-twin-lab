@@ -43,6 +43,7 @@ class PbsSimRunner(private val maxSteps: Int) {
          * @param state      current PBS state (mutated)
          * @param policy     policy for lane assignment
          * @param arrivalIdx current index into bodies (next unassigned body)
+         * @param due        whether the body at an index has come by this step; the bodies behind it wait
          * @return updated arrivalIdx after greedy fill
          */
         private fun stepArrivals(
@@ -50,11 +51,12 @@ class PbsSimRunner(private val maxSteps: Int) {
             laneSpecs: List<LaneSpec>,
             state: PbsState,
             policy: SequencingPolicy,
-            arrivalIdx: Int
+            arrivalIdx: Int,
+            due: (Int) -> Boolean = { true }
         ): Int {
             var idx = arrivalIdx
             var arrivedAny = true
-            while (arrivedAny && idx < bodies.size) {
+            while (arrivedAny && idx < bodies.size && due(idx)) {
                 arrivedAny = false
                 val next = bodies[idx]
                 val anyFree = laneSpecs.any { s ->
@@ -254,13 +256,18 @@ class PbsSimRunner(private val maxSteps: Int) {
      * @param bodies     the seeded paint-stream
      * @param laneSpecs  lane specifications
      * @param policy     the policy to drive
+     * @param comesAt    the step at which each body comes; empty if all of them wait at the start, as in [run]
+     * @param releaseFrom the step from which bodies are released, so that the buffer can fill first
      * @return [Trace] holding all frames (one per simulation step) and the lane specs
      */
     fun runWithTrace(
         bodies: List<Body>,
         laneSpecs: List<LaneSpec>,
-        policy: SequencingPolicy
+        policy: SequencingPolicy,
+        comesAt: List<Int> = emptyList(),
+        releaseFrom: Int = 0
     ): Trace {
+        require(comesAt.isEmpty() || comesAt.size == bodies.size) { "comesAt names a step for every body" }
         val lanes = laneSpecs.map { s -> Lane(s.id, s.capacity) }
         val state = PbsState.withLanes(lanes)
         val kpi = PbsKpiCollector()
@@ -275,7 +282,8 @@ class PbsSimRunner(private val maxSteps: Int) {
                 state.lane(s.id)?.occupants()?.map { it.id } ?: emptyList()
             }.toSet()
 
-            arrivalIdx = stepArrivals(bodies, laneSpecs, state, policy, arrivalIdx)
+            val step = steps
+            arrivalIdx = stepArrivals(bodies, laneSpecs, state, policy, arrivalIdx) { comesAt.isEmpty() || comesAt[it] <= step }
 
             // Arrived = new ids in any lane that were not there before arrivals
             val afterArrivalsIds = laneSpecs.flatMap { s ->
@@ -283,7 +291,7 @@ class PbsSimRunner(private val maxSteps: Int) {
             }
             val arrivedIds = afterArrivalsIds.filter { it !in beforeArrivalsIds }
 
-            val releasedBody: Body? = stepRelease(laneSpecs, state, policy, kpi)
+            val releasedBody: Body? = if (step < releaseFrom) null else stepRelease(laneSpecs, state, policy, kpi)
             val releasedId: String? = releasedBody?.id
 
             stepUtilization(laneSpecs, state, kpi)

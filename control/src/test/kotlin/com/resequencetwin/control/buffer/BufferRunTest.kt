@@ -70,6 +70,48 @@ class BufferRunTest {
         assertThat(all.filter { !it.out }.map { it.step }.toSet()).hasSizeGreaterThan(1)
     }
 
+    private fun MutableMap<String, Any>.comeAt(steps: List<Any>) {
+        this["entering"] = units.mapIndexed { i, u -> mapOf("carrier" to "urn:sindri:skid:SK0${i + 1}", "unitId" to u, "step" to steps[i]) }
+    }
+
+    @Test
+    fun `a body comes at its step and none leaves before the buffer has filled`() {
+        val steps = listOf(0, 1, 2, 3, 5, 5, 8, 20)
+        val all = crossings(scenario = scenario { comeAt(steps); this["releaseFrom"] = 3 })
+        assertThat(all.filter { !it.out }.map { it.step }).isEqualTo(steps)
+        val out = all.filter { it.out }
+        assertThat(out.map { it.step }).isEqualTo(listOf(3, 4, 5, 6, 7, 8, 9, 20))
+        assertThat(out.map { it.on.unitId }.dropLast(1)).isNotEqualTo(units.dropLast(1))
+        for (u in units) assertThat(all.first { it.on.unitId == u && !it.out }.time).isBefore(all.first { it.on.unitId == u && it.out }.time)
+    }
+
+    @Test
+    fun `a body need not be painted before the first one enters`() {
+        val late = painted.dropLast(1) + coat(7, second = 59)
+        val times: MutableMap<String, Any>.() -> Unit = { this["t0"] = "2026-11-09T00:00:30.000Z"; this["taktMs"] = 10000 }
+        assertThat(crossings(lines(late), scenario { times(); comeAt((0..7).toList()) })).hasSize(16)
+        assertThatThrownBy { crossings(lines(late), scenario { times(); comeAt(listOf(0, 1, 2, 2, 2, 2, 2, 2)) }) }.hasMessageContaining("before its last coat")
+        assertThatThrownBy { crossings(lines(late), scenario(times)) }.hasMessageContaining("before its last coat")
+    }
+
+    @Test
+    fun `without steps every body waits at the start`() {
+        assertThat(crossings(scenario = scenario { comeAt(List(8) { 0 }); this["releaseFrom"] = 0 })).isEqualTo(crossings())
+    }
+
+    @Test
+    fun `steps that do not fit are refused`() {
+        fun refused(why: String, change: MutableMap<String, Any>.() -> Unit) =
+            assertThatThrownBy { crossings(scenario = scenario(change)) }.isInstanceOf(BadInput::class.java).hasMessageContaining(why)
+        refused("in the order in which they come") { comeAt(listOf(1, 0, 2, 3, 4, 5, 6, 7)) }
+        refused("step is a whole number") { comeAt(listOf(-1, 0, 2, 3, 4, 5, 6, 7)) }
+        refused("step is a whole number") { comeAt(listOf("0", 0, 2, 3, 4, 5, 6, 7)) }
+        refused("releaseFrom is a whole number") { this["releaseFrom"] = 1.5 }
+        refused("either every body has a step or none") {
+            this["entering"] = units.mapIndexed { i, u -> mapOf("carrier" to "urn:sindri:skid:SK0${i + 1}", "unitId" to u) + if (i == 0) mapOf("step" to 0) else emptyMap() }
+        }
+    }
+
     @Test
     fun `the time follows from the step`() {
         for (c in crossings()) {
