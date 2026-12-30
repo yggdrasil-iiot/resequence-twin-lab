@@ -23,8 +23,8 @@ class BadInput(message: String) : Exception(message)
 /** A painted body as the MES published it. */
 data class PaintedBody(val unitId: String, val model: String, val colour: String, val paintedAt: Instant)
 
-/** A skid and the body that is really on it. This comes from the scenario, never from the MES. */
-data class Entering(val carrier: String, val unitId: String)
+/** A skid and the body that is really on it, and the step at which it comes. This comes from the scenario, never from the MES. */
+data class Entering(val carrier: String, val unitId: String, val step: Int = 0)
 
 /**
  * The lift that takes one body at a time from the lanes to the line, and the approved equipment the lanes stand for.
@@ -41,7 +41,8 @@ data class Scenario(
     val entering: List<Entering>,
     val assemblyOrder: List<String>,
     val lift: LiftSpec? = null,
-    val colourLayer: String? = null
+    val colourLayer: String? = null,
+    val releaseFrom: Int = 0
 )
 
 /** A skid with its body went into a lane, or out of the buffer. */
@@ -55,7 +56,7 @@ data class Lifted(val out: Boolean, val time: Instant, val on: Entering)
  *
  * Models and colours come from the MES genealogy file. Which body is on which skid comes from the scenario:
  * the twin stands for the shop floor here, so it does not read the MES's own loads. A reader can then compare
- * the two. Time follows from the step: `t0 + step * taktMs + ordinal` ms, the ordinal counting the crossings of a step.
+ * the two. Where the scenario gives no step for a body, all of them wait at the start. Time follows from the step: `t0 + step * taktMs + ordinal` ms, the ordinal counting the crossings of a step.
  * With a lift, a body reaches it `toLiftMs` after it left its lane and leaves it `liftMs` later. Both fit in one takt,
  * so the lift is empty when the next body comes and the buffer runs as it does without one.
  */
@@ -65,6 +66,7 @@ object BufferRun {
     const val EVENTS = "buffer.jsonl"
     const val MANIFEST = "manifest.json"
     private const val UNIT = "urn:sindri:unit:"
+    private const val MAX_STEP = 10_000
     private val SKID = Regex("urn:sindri:skid:[A-Za-z0-9.-]+")
     private val RUN = Regex("[a-z0-9-]+")
     private val EQUIPMENT = Regex("[A-Za-z0-9._-]+(:[A-Za-z0-9._-]+)*")
@@ -103,9 +105,14 @@ object BufferRun {
     fun scenario(text: String): Scenario {
         val s: JsonNode = JSON.readTree(text)
         val fields = setOf("run", "t0", "taktMs", "policy", "lanes", "entering", "assemblyOrder")
-        need(s.isObject && s.fieldNames().asSequence().toSet() - "lift" - "colourLayer" == fields) {
-            "a scenario has exactly the fields ${fields.sorted()}, lift if there is one, and colourLayer if the paint has layers"
+        need(s.isObject && s.fieldNames().asSequence().toSet() - "lift" - "colourLayer" - "releaseFrom" == fields) {
+            "a scenario has exactly the fields ${fields.sorted()}, lift if there is one, colourLayer if the paint has layers, and releaseFrom if the buffer fills first"
         }
+        fun step(n: JsonNode, name: String): Int {
+            need(n.isInt && n.asInt() in 0..MAX_STEP) { "$name is a whole number from 0 to $MAX_STEP" }
+            return n.asInt()
+        }
+        need(s["entering"].map { it.has("step") }.toSet().size < 2) { "either every body has a step or none has" }
         need(!s.has("colourLayer") || s["colourLayer"].isTextual && s["colourLayer"].asText().isNotEmpty()) { "colourLayer is a text" }
         need(RUN.matches(s["run"].asText())) { "run is lower-case letters, digits and hyphens" }
         need(s["taktMs"].isIntegralNumber) { "taktMs is a whole number" }
@@ -115,10 +122,11 @@ object BufferRun {
             taktMs = s["taktMs"].asLong(),
             policy = s["policy"].asText(),
             lanes = s["lanes"].map { PbsSimRunner.LaneSpec(it.path("id").asText(), it.path("capacity").asInt()) },
-            entering = s["entering"].map { Entering(it.path("carrier").asText(), it.path("unitId").asText()) },
+            entering = s["entering"].map { Entering(it.path("carrier").asText(), it.path("unitId").asText(), if (it.has("step")) step(it["step"], "step") else 0) },
             assemblyOrder = s["assemblyOrder"].map { it.asText() },
             lift = lift(s),
-            colourLayer = s["colourLayer"]?.asText()
+            colourLayer = s["colourLayer"]?.asText(),
+            releaseFrom = s["releaseFrom"]?.let { step(it, "releaseFrom") } ?: 0
         )
     }
 
@@ -154,6 +162,7 @@ object BufferRun {
         need(on.keys == painted.keys) {
             "not painted: ${(on.keys - painted.keys).sorted()}, painted but not entering: ${(painted.keys - on.keys).sorted()}"
         }
+        need(scenario.entering.zipWithNext().all { (a, b) -> a.step <= b.step }) { "bodies enter in the order in which they come" }
         need(scenario.assemblyOrder.size == on.size && scenario.assemblyOrder.toSet() == on.keys) { "assemblyOrder does not name every body once" }
         need(scenario.lanes.isNotEmpty() && scenario.lanes.map { it.id }.toSet().size == scenario.lanes.size) { "lanes need different ids" }
         need(scenario.taktMs > 2L * on.size) { "taktMs leaves no room for the crossings of a step" }
@@ -167,7 +176,7 @@ object BufferRun {
             "static" -> StaticSequencingPolicy()
             else -> throw BadInput("policy is dynamic or static")
         })
-        val trace = PbsSimRunner().runWithTrace(bodies, scenario.lanes, policy)
+        val trace = PbsSimRunner().runWithTrace(bodies, scenario.lanes, policy, scenario.entering.map { it.step }, scenario.releaseFrom)
         val order = policy.lanes.keys.withIndex().associate { (i, id) -> id to i }
         val found = trace.frames.flatMap { f ->
             val ids = f.arrived.sortedBy { order.getValue(it) }.map { it to false } + listOfNotNull(f.released).map { it to true }
