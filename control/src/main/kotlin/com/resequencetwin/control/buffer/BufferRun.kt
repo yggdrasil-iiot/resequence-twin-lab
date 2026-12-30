@@ -40,7 +40,8 @@ data class Scenario(
     val lanes: List<PbsSimRunner.LaneSpec>,
     val entering: List<Entering>,
     val assemblyOrder: List<String>,
-    val lift: LiftSpec? = null
+    val lift: LiftSpec? = null,
+    val colourLayer: String? = null
 )
 
 /** A skid with its body went into a lane, or out of the buffer. */
@@ -77,26 +78,35 @@ object BufferRun {
     private fun instant(text: String): Instant =
         try { Instant.parse(text) } catch (_: DateTimeParseException) { throw BadInput("'$text' is not a UTC time") }
 
-    /** Every body the MES gave a model, with the colour of its last valid coat. A body without a coat is left out. */
-    fun painted(genealogy: String): Map<String, PaintedBody> {
+    /**
+     * Every body the MES gave a model, with the colour of its last valid coat. A body without a coat is left out.
+     * Where the paint has layers the last coat is a clear one, so the scenario names the layer that gives the colour.
+     */
+    fun painted(genealogy: String, colourLayer: String? = null): Map<String, PaintedBody> {
         val events = genealogy.lines().filter { it.isNotBlank() }.map { JSON.readTree(it).path("data") }
         val wrong = events.filter { it.has("errorDeclaration") }.map { it.path("eventID").asText() }.toSet()
         val valid = events.filter { it.path("eventID").asText() !in wrong }
         val models = valid.filter { it.path("ilmd").has("sindri:model") }
             .flatMap { e -> e.path("outputEPCList").map { it.asText() to e.path("ilmd").path("sindri:model").asText() } }.toMap()
-        return valid.filter { it.has("sindri:paint") }.sortedBy { it.path("eventTime").asText() }
-            .associateBy { it.path("epcList").path(0).asText() }  // the last one wins
+        val coats = valid.filter { it.has("sindri:paint") }.sortedBy { it.path("eventTime").asText() }
+        fun last(of: List<JsonNode>) = of.associateBy { it.path("epcList").path(0).asText() }  // the last one wins
+        val coloured = if (colourLayer == null) last(coats) else last(coats.filter { it.path("sindri:paint").path("layer").asText() == colourLayer })
+        return last(coats)
             .map { (unit, coat) ->
                 val model = models[unit] ?: throw BadInput("$unit is painted but has no model")
+                val colour = coloured[unit] ?: throw BadInput("$unit has no coat of $colourLayer")
                 val id = unit.removePrefix(UNIT)
-                id to PaintedBody(id, model, coat.path("sindri:paint").path("colour").asText(), instant(coat.path("eventTime").asText()))
+                id to PaintedBody(id, model, colour.path("sindri:paint").path("colour").asText(), instant(coat.path("eventTime").asText()))
             }.toMap()
     }
 
     fun scenario(text: String): Scenario {
         val s: JsonNode = JSON.readTree(text)
         val fields = setOf("run", "t0", "taktMs", "policy", "lanes", "entering", "assemblyOrder")
-        need(s.isObject && s.fieldNames().asSequence().toSet() - "lift" == fields) { "a scenario has exactly the fields ${fields.sorted()}, and lift if there is one" }
+        need(s.isObject && s.fieldNames().asSequence().toSet() - "lift" - "colourLayer" == fields) {
+            "a scenario has exactly the fields ${fields.sorted()}, lift if there is one, and colourLayer if the paint has layers"
+        }
+        need(!s.has("colourLayer") || s["colourLayer"].isTextual && s["colourLayer"].asText().isNotEmpty()) { "colourLayer is a text" }
         need(RUN.matches(s["run"].asText())) { "run is lower-case letters, digits and hyphens" }
         need(s["taktMs"].isIntegralNumber) { "taktMs is a whole number" }
         return Scenario(
@@ -107,7 +117,8 @@ object BufferRun {
             lanes = s["lanes"].map { PbsSimRunner.LaneSpec(it.path("id").asText(), it.path("capacity").asInt()) },
             entering = s["entering"].map { Entering(it.path("carrier").asText(), it.path("unitId").asText()) },
             assemblyOrder = s["assemblyOrder"].map { it.asText() },
-            lift = lift(s)
+            lift = lift(s),
+            colourLayer = s["colourLayer"]?.asText()
         )
     }
 
@@ -217,7 +228,7 @@ object BufferRun {
         val genealogy = Files.readAllBytes(genealogyFile)
         val input = Files.readAllBytes(scenarioFile)
         val scenario = scenario(String(input))
-        val crossings = crossings(scenario, painted(String(genealogy)))
+        val crossings = crossings(scenario, painted(String(genealogy), scenario.colourLayer))
         val lift = scenario.lift
         val lifted = lifted(scenario, crossings)
         val events = events(scenario.run, crossings, lift, lifted).toByteArray()

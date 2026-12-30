@@ -89,6 +89,39 @@ class BufferRunTest {
     }
 
     @Test
+    fun `the colour is that of the layer the scenario names`() {
+        fun layer(name: String, coat: Map<String, Any>) =
+            coat + ("sindri:paint" to (coat.getValue("sindri:paint") as Map<*, *>) + ("layer" to name))
+        val layered = lines(listOf(made(0), layer("e-coat", coat(0, "grey", 20)), layer("base", coat(0, "red", 30)), layer("clear", coat(0, "clear", 40)),
+            layer("base", coat(0, "blue", 50, 2)), layer("clear", coat(0, "clear", 55, 2))))
+        val named = BufferRun.painted(layered, "base").values.single()
+        assertThat(named.colour).isEqualTo("blue")
+        assertThat(named.paintedAt).isEqualTo(java.time.Instant.parse("2026-11-09T00:00:55Z"))
+        assertThat(BufferRun.painted(layered).values.single().colour).isEqualTo("clear")
+        assertThatThrownBy { BufferRun.painted(layered, "primer") }.isInstanceOf(BadInput::class.java).hasMessageContaining("has no coat of primer")
+        assertThat(BufferRun.scenario(scenario { this["colourLayer"] = "base" }).colourLayer).isEqualTo("base")
+        assertThat(BufferRun.scenario(scenario()).colourLayer).isNull()
+        assertThatThrownBy { BufferRun.scenario(scenario { this["colourLayer"] = 1 }) }.hasMessageContaining("colourLayer is a text")
+    }
+
+    @Test
+    fun `the run uses the layer the scenario names`(@TempDir dir: Path) {
+        fun layered(i: Int) = listOf("base" to colours[i], "clear" to "clear").mapIndexed { n, (name, colour) ->
+            coat(i, colour, 20 + 10 * n).let { it + ("sindri:paint" to (it.getValue("sindri:paint") as Map<*, *>) + ("layer" to name)) }
+        }
+        val plain = Files.writeString(dir.resolve("plain.jsonl"), lines(painted))
+        val layers = Files.writeString(dir.resolve("layers.jsonl"), lines(units.indices.map { made(it) } + units.indices.flatMap { layered(it) }))
+        val input = Files.writeString(dir.resolve("plain.json"), scenario())
+        val named = Files.writeString(dir.resolve("named.json"), scenario { this["colourLayer"] = "base" })
+        BufferRun.run(plain, input, dir.resolve("plain"))
+        BufferRun.run(layers, named, dir.resolve("named"))
+        BufferRun.run(layers, input, dir.resolve("unnamed"))
+        fun events(name: String) = Files.readString(dir.resolve("$name/${BufferRun.EVENTS}"))
+        assertThat(events("named")).isEqualTo(events("plain"))
+        assertThat(events("unnamed")).isNotEqualTo(events("plain"))
+    }
+
+    @Test
     fun `the MES loads do not reach the output`() {
         val straight = painted + units.indices.map { load(it, it) }
         val swapped = painted + units.indices.map { load(it, if (it == 0) 1 else if (it == 1) 0 else it) }
